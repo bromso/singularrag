@@ -2,7 +2,7 @@
 // The knowledge bundle's lint (design §6): conformance errors, warnings, generated indexes.
 // Run: bun knowledge/lint.ts [--fix] [--check] [--with-binary <path>]
 
-import { readFileSync, existsSync, writeFileSync, statSync } from "node:fs";
+import { readFileSync, existsSync, writeFileSync, statSync, readdirSync } from "node:fs";
 import { join, dirname, relative, resolve, posix } from "node:path";
 
 export type Finding = { code: string; file: string; message: string };
@@ -87,13 +87,19 @@ function stripFences(body: string): string {
   return out.join("\n");
 }
 
-const LINK_RE = /\[[^\]]*\]\(([^)\s]+)\)/g;
+// An inline link: the target, bare or in angle brackets, then an optional title.
+const LINK_RE = /\[[^\]]*\]\(\s*(<[^<>\n]*>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/g;
+// Reference style, which the lint does not resolve: `[x][y]`, or a `[y]: target` line. Footnotes are neither.
+const REFERENCE_USE_RE = /\[(?!\^)[^\]\n]+\]\[(?!\^)[^\]\n]*\]/;
+const REFERENCE_DEF_RE = /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?:<[^<>\n]*>|\S+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$/m;
 // A backtick run closed by a run of the same length, within one paragraph.
 const CODE_SPAN_RE = /(?<![`\\])(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g;
 
-/** The relative link targets in unfenced Markdown, as written. */
+const stripCode = (prose: string) => prose.replace(CODE_SPAN_RE, "");
+
+/** The relative link targets in unfenced Markdown, without angle brackets or titles. */
 function linksIn(prose: string): string[] {
-  const targets = [...prose.replace(CODE_SPAN_RE, "").matchAll(LINK_RE)].map((m) => m[1]);
+  const targets = [...stripCode(prose).matchAll(LINK_RE)].map((m) => m[1].replace(/^<(.*)>$/, "$1"));
   return targets.filter((t) => !/^[a-z]+:/i.test(t)); // URLs are not concept links
 }
 
@@ -151,6 +157,8 @@ function checkStructure(c: Concept, errors: Finding[]) {
   if (c.fm.resource === undefined) {
     if (NEEDS_RESOURCE.has(type)) f("E5", `a ${type} needs a \`resource\` path`);
   } else if (!isText(c.fm.resource)) f("E5", "`resource` must be a non-empty path");
+  const tags = c.fm.tags;
+  if (tags !== undefined && !(Array.isArray(tags) && tags.every((t) => typeof t === "string"))) f("E1", "tags must be a list of strings");
   // A concept whose type and directory disagree is already E2; which of the two is wrong decides the headings.
   const required = DIR_OF_TYPE[type] === c.dir ? TYPE_HEADINGS[type] : [];
   for (const h of required) if (!c.headings.includes(h)) f("E7", `missing heading \`${h}\``);
@@ -159,7 +167,8 @@ function checkStructure(c: Concept, errors: Finding[]) {
 
 const sourcesOf = (c: Concept): unknown[] => (Array.isArray(c.fm.sources) ? c.fm.sources : []);
 const isSource = (v: unknown): v is { resource: string } => typeof v === "object" && v !== null && isText((v as any).resource);
-const tagsOf = (c: Concept) => new Set((Array.isArray(c.fm.tags) ? c.fm.tags : []).map(String));
+const tagsOf = (c: Concept) =>
+  new Set((Array.isArray(c.fm.tags) ? c.fm.tags : []).filter((t): t is string => typeof t === "string"));
 
 /** The repository paths a concept points at: `resource` and each `sources` entry that is not a web URL. */
 export function repoPaths(c: Concept): string[] {
@@ -170,11 +179,31 @@ export function repoPaths(c: Concept): string[] {
 
 /** A link target as a bundle-relative path; null when it is absolute or leaves the bundle. */
 export function resolveLink(fromFile: string, target: string): string | null {
-  const path = target.split("#")[0];
+  let path = target.split("#")[0];
   if (path === "") return fromFile; // a pure fragment points at itself
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // A stray `%` is part of the name.
+  }
   if (path.startsWith("/")) return null;
   const p = posix.join(posix.dirname(fromFile), path);
   return p === ".." || p.startsWith("../") ? null : p;
+}
+
+/**
+ * Whether `rel` exists under `base` with exactly this spelling: macOS ignores case and Linux CI does not,
+ * so `existsSync` alone would pass here and fail there.
+ */
+function existsExact(base: string, rel: string): boolean {
+  if (!existsSync(join(base, rel))) return false;
+  let dir = base;
+  for (const segment of posix.normalize(rel).split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (!readdirSync(dir).includes(segment)) return false;
+    dir = join(dir, segment);
+  }
+  return true;
 }
 
 function checkPaths(c: Concept, repoRoot: string, bundleDir: string, errors: Finding[]) {
@@ -184,8 +213,9 @@ function checkPaths(c: Concept, repoRoot: string, bundleDir: string, errors: Fin
     f("E5", "`sources` must be a list of mappings, each with a string `resource`");
   }
   for (const p of repoPaths(c)) {
-    const inRepo = p !== "" && !posix.normalize(p).startsWith("../");
-    if (!inRepo || !existsSync(join(repoRoot, p))) f("E5", `path \`${p}\` does not exist in the repository`);
+    const n = posix.normalize(p);
+    const inRepo = p !== "" && !posix.isAbsolute(p) && n !== ".." && !n.startsWith("../");
+    if (!inRepo || !existsExact(repoRoot, p)) f("E5", `path \`${p}\` does not exist in the repository`);
   }
   for (const t of c.links) {
     const r = resolveLink(c.file, t);
@@ -195,7 +225,7 @@ function checkPaths(c: Concept, repoRoot: string, bundleDir: string, errors: Fin
     }
     const path = join(bundleDir, r);
     // A directory is linked with its trailing slash.
-    if (!existsSync(path) || (!r.endsWith("/") && statSync(path).isDirectory())) f("E6", `link \`${t}\` does not resolve (${r})`);
+    if (!existsExact(bundleDir, r) || (!r.endsWith("/") && statSync(path).isDirectory())) f("E6", `link \`${t}\` does not resolve (${r})`);
   }
 }
 
@@ -213,6 +243,7 @@ function related(prose: string): string {
 function checkWarnings(concepts: Concept[], now: Date, warnings: Finding[]) {
   const tagCount = new Map<string, number>();
   const linked = new Set<string>();
+  const files = new Set(concepts.map((c) => c.file));
   for (const c of concepts) {
     for (const t of tagsOf(c)) tagCount.set(t, (tagCount.get(t) ?? 0) + 1);
     for (const l of c.links) {
@@ -229,7 +260,13 @@ function checkWarnings(concepts: Concept[], now: Date, warnings: Finding[]) {
       if (dates.length && now.getTime() - Math.max(...dates) > 90 * DAY_MS) w("W3", "draft for more than 90 days");
     }
     if (c.body.replace(/\n$/, "").split("\n").length > 400) w("W4", "body is over 400 lines");
-    if (c.fm.type === "Component" && linksIn(related(c.prose)).length === 0) {
+    const prose = stripCode(c.prose);
+    if (REFERENCE_USE_RE.test(prose) || REFERENCE_DEF_RE.test(prose)) w("W6", "reference-style link is not checked; use an inline link");
+    const toConcept = (l: string) => {
+      const r = resolveLink(c.file, l);
+      return r !== null && r !== c.file && files.has(r);
+    };
+    if (c.fm.type === "Component" && !linksIn(related(c.prose)).some(toConcept)) {
       w("W5", "a Component should link its schemas, interfaces, decisions and terms under ## Related");
     }
   }

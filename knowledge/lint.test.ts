@@ -320,3 +320,91 @@ describe("warnings", () => {
     expect(warned(await run())).toEqual([["W1", "components/engine.md"], ["W4", "terms/run.md"]]);
   });
 });
+
+describe("link forms and exact case", () => {
+  const toEngine = "(../components/engine.md)";
+  const orphanRun = () => edit("components/engine.md", (s) => s.replace("- [Run](../terms/run.md)\n", ""));
+  const orphaned = async () => (await run()).warnings.filter((w) => w.code === "W2").map((w) => w.file);
+
+  test("a broken titled link is E6", async () => {
+    edit("terms/run.md", (s) => s + `\n[a](gone.md "t") [b](gone.md 't') [c]( gone.md ) [d](gone.md (t))\n`);
+    expect(pairs(await run())).toEqual(Array(4).fill(["E6", "terms/run.md"]));
+  });
+
+  test("a valid titled link counts as inbound and for W5", async () => {
+    edit("components/engine.md", (s) => s.replace(/## Related\n[\s\S]*$/, `## Related\n\n[Run](../terms/run.md "The term (a run)")\n`));
+    const r = await run();
+    expect(r.errors).toEqual([]);
+    expect(warned(r).filter(([code, file]) => code === "W5" || file === "terms/run.md")).toEqual([]);
+  });
+
+  test("angle brackets are unwrapped and percent encoding is decoded", async () => {
+    edit("terms/run.md", (s) => s.replace(toEngine, `(<../components/engine.md> "t") and [e](../components/%65ngine.md)`));
+    expect((await run()).errors).toEqual([]);
+    edit("terms/run.md", (s) => s + "\n[a](<gone file.md>) [b](%2e%2e/%2e%2e/README.md) [c](100%.md)\n");
+    const r = await run();
+    expect(pairs(r)).toEqual(Array(3).fill(["E6", "terms/run.md"]));
+    expect(r.errors.map((e) => e.message).join(" ")).toContain("leaves the bundle");
+  });
+
+  test("a link in the wrong case is E6", async () => {
+    for (const target of ["../components/Engine.md", "../Components/engine.md", "../Components/"]) {
+      edit("terms/run.md", (s) => s + `\n[x](${target})\n`);
+    }
+    expect(pairs(await run())).toEqual(Array(3).fill(["E6", "terms/run.md"]));
+  });
+
+  test("a resource or source in the wrong case is E5", async () => {
+    edit("components/engine.md", (s) => s.replace("resource: src/engine.rs", "resource: src/Engine.rs\nsources:\n  - { resource: Src/engine.rs }"));
+    expect(pairs(await run())).toEqual(Array(2).fill(["E5", "components/engine.md"]));
+  });
+
+  test("a resource outside the repository is E5", async () => {
+    edit("components/engine.md", (s) => s.replace("resource: src/engine.rs", "resource: .."));
+    edit("terms/run.md", (s) => s.replace("status: draft", "status: draft\nresource: src/../.."));
+    edit("runbooks/run-it.md", (s) => s.replace("status: draft", "status: draft\nresource: /src/engine.rs"));
+    expect(pairs(await run())).toEqual([["E5", "components/engine.md"], ["E5", "runbooks/run-it.md"], ["E5", "terms/run.md"]]);
+  });
+
+  test("a self-link is not an inbound link", async () => {
+    orphanRun();
+    edit("terms/run.md", (s) => s + "\n[itself](run.md) and [here](#related)\n");
+    expect(await orphaned()).toEqual(["terms/run.md"]);
+  });
+
+  test("only a draft gets W3", async () => {
+    const old = "verified:\n  - { by: human:jonas, at: 2025-01-01 }";
+    edit("terms/run.md", (s) => s.replace("status: draft", `status: stable\n${old}`));
+    edit("runbooks/run-it.md", (s) => s.replace("status: draft", `status: deprecated\n${old}`));
+    expect((await run()).warnings.filter((w) => w.code === "W3")).toEqual([]);
+  });
+
+  test("W5 counts only links to another concept", async () => {
+    edit("components/engine.md", (s) => s.replace(/## Related\n[\s\S]*$/, "## Related\n\n[here](#related) [self](engine.md) [index](../index.md) [dir](../terms/) [gone](gone.md)\n"));
+    expect((await run()).warnings.filter((w) => w.code === "W5").map((w) => w.file)).toEqual(["components/engine.md"]);
+  });
+
+  test("tags that are not strings are one E1 and are not counted", async () => {
+    edit("components/engine.md", (s) => s.replace("tags: [fixture, engine]", "tags: [1, true, engine]"));
+    edit("terms/run.md", (s) => s.replace("status: draft", "status: draft\ntags: solo"));
+    const r = await run();
+    expect(pairs(r)).toEqual([["E1", "components/engine.md"], ["E1", "terms/run.md"]]);
+    for (const e of r.errors) expect(e.message).toBe("tags must be a list of strings");
+    expect(r.warnings.filter((w) => w.code === "W1")).toEqual([]);
+  });
+
+  test("a reference-style link or definition is W6", async () => {
+    edit("terms/run.md", (s) => s + "\nSee [the engine][e].\n");
+    edit("runbooks/run-it.md", (s) => s + "\n[e]: ../components/engine.md \"Engine\"\n");
+    edit("schemas/run-shape.md", (s) => s + "\nSee [engine][].\n");
+    expect((await run()).warnings.filter((w) => w.code === "W6").map((w) => w.file).sort()).toEqual(
+      ["runbooks/run-it.md", "schemas/run-shape.md", "terms/run.md"],
+    );
+    expect((await run()).warnings.find((w) => w.code === "W6")!.message).toBe("reference-style link is not checked; use an inline link");
+  });
+
+  test("code, footnotes and bracketed prose are not reference-style links", async () => {
+    edit("terms/run.md", (s) => s + "\n`a[0][1]` and a note[^1].\n\n[^1]: note\n\n[TODO]: write the rest\n\n```\n[x][y]\n[y]: z\n```\n");
+    expect((await run()).warnings.filter((w) => w.code === "W6")).toEqual([]);
+  });
+});
