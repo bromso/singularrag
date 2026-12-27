@@ -78,6 +78,17 @@ The server binds to localhost only and requires the per-run token in the URL. `-
 
 Building from source needs Bun for the UI: `cd ui && bun install && bun run build`, then `cargo build --release`.
 
+## Local models
+
+The knowledge graph, Journeys and the `entities` tool need a local [Ollama](https://ollama.com) with two models, one that extracts and one that embeds; everything else works without them.
+
+```sh
+ollama pull qwen2.5:7b-instruct
+ollama pull nomic-embed-text
+```
+
+Run `singularrag doctor` in the repo to check that Ollama answers, both models are pulled and how many sections wait for extraction. To use other models, or to index several folders as one workspace, see [`knowledge/schemas/workspace-toml.md`](knowledge/schemas/workspace-toml.md). Every command and flag, `init` included, is in [`knowledge/interfaces/cli.md`](knowledge/interfaces/cli.md).
+
 ## Where the knowledge is
 
-Everything about how singularrag is built, what it stores, what it serves and why it is the way it is lives in the knowledge bundle at [`knowledge/index.md`](knowledge/index.md): components, schemas, interfaces, runbooks, decisions and terms. A concept marked `stable` has been checked by a person against the code it describes; a `draft` has not. The measured results of every eval and walk run stay in [`eval/README.md`](eval/README.md). Dated design specs and plans under `docs/` are history.
+How singularrag is built, what it stores, what it serves and why it is the way it is are described in the knowledge bundle at [`knowledge/index.md`](knowledge/index.md): components, schemas, interfaces, runbooks, decisions and terms. The first wave is `draft`, reviewed against the code but not yet verified by a person; `stable` means a person has checked the concept against the code it describes, and the CLI reference is generated from the binary. The measured results of every eval and walk run stay in [`eval/README.md`](eval/README.md). Dated design specs and plans under `docs/` are history.

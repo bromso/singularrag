@@ -142,3 +142,4 @@ Two things here change a corpus. A binary whose schema version differs from a co
 - [Pin a corpus](pin-a-corpus.md): creating a checkout that is missing
 - [Re-extract a corpus](re-extract-a-corpus.md): refilling the knowledge rows
 - [The person is the user](../decisions/the-person-is-the-user.md): the gate these runs serve
+- [Maintain the bundle](maintain-the-bundle.md): how to change this page when the record moves
