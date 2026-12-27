@@ -70,6 +70,6 @@ The footer is `# N of M symbols shown`. When symbols are cut it adds how many ra
 - [Retrieval](../terms/retrieval.md): what is recorded
 - [Reason](../terms/reason.md): stored with each item, not printed
 - [MCP tools](../interfaces/mcp-tools.md): `repo_map` returns this text
-- [HTTP API](../interfaces/http-api.md): the query panel renders it
+- [HTTP API](../interfaces/http-api.md): `POST /api/query` renders it for the query panel, which shows the recorded retrieval
 - [map.toml](../schemas/map-toml.md): the notes printed with it
 - [Walks](walks.md): locate walks read what it served

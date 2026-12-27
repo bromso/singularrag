@@ -14,7 +14,7 @@ sources:
 ---
 The walks are the check that the views still reach the answers they reached before. A run takes four corpus checkouts, outside this repository, and this repository's walk files.
 
-`<corpus>` is the absolute path of a checkout and `<repo>` the absolute path of this repository. `singularrag` is a binary built from the revision under test.
+The [CLI reference](../interfaces/cli.md) lists the flags of `singularrag walk`.
 
 ## When
 
@@ -23,7 +23,19 @@ The walks are the check that the views still reach the answers they reached befo
 
 ## Steps
 
-1. Confirm each corpus is at its pin and clean.
+`<repo>` is the absolute path of this repository and `<corpus>` the absolute path of the checkout the step names. The record keeps the checkouts, relative to the root of the main checkout, at `../singularrag-pinned`, `../handbook-corpus` and `../hono`, and at `~/Sites/umami-corpus`.
+
+Two things here change a corpus. A binary whose schema version differs from a corpus's index rebuilds that index on first open, which drops entities, steps and retrieval history. Change walks write to the checkout and revert with `git checkout` and `git clean -fd`, so run them only on these pinned clones.
+
+1. Build the binary under test. The UI is embedded in it, so it is built first.
+
+   ```sh
+   cd <repo>/ui && bun install && bun run build && cd <repo> && cargo build --release
+   ```
+
+   It prints `built 3 files into ui/dist` and ends with a line starting ``Finished `release` profile``.
+
+2. Confirm each of the four corpora is at its pin and clean.
 
    ```sh
    git -C <corpus> rev-parse --short HEAD && git -C <corpus> status --porcelain
@@ -31,7 +43,15 @@ The walks are the check that the views still reach the answers they reached befo
 
    It prints the pin (`0c2ed54` singularrag-pinned, `7cf88f9` handbook-corpus, `098e119` hono, `ec0ff50` umami) and nothing else.
 
-2. Confirm that the two extracted corpora, singularrag-pinned and handbook-corpus, still hold their extraction.
+3. Open singularrag-pinned and handbook-corpus, the two extracted corpora, with the binary under test.
+
+   ```sh
+   <repo>/target/release/singularrag --repo <corpus> doctor
+   ```
+
+   It prints `ollama: ok (<url>)`, both models as `pulled`, the embedding dimension and a line starting `pending: 0 sections`; failed sections may be above 0. With Ollama down a seeds-on run silently becomes a seeds-off one, because `walk` discards the map text that would say `models: unavailable`.
+
+4. Confirm that the same two corpora still hold their extraction, after step 3 has opened them.
 
    ```sh
    sqlite3 <corpus>/.singularrag/index.db "SELECT (SELECT COUNT(*) FROM entities), (SELECT COUNT(*) FROM steps)"
@@ -39,10 +59,10 @@ The walks are the check that the views still reach the answers they reached befo
 
    It prints two non-zero counts, such as `3003|3595` for handbook-corpus. Zeros mean the corpus needs [re-extraction](re-extract-a-corpus.md) first.
 
-3. Run the repository walks.
+5. Run the repository walks.
 
    ```sh
-   singularrag --repo <corpus> walk --questions <repo>/eval/walks-repo.toml --budget 4096
+   <repo>/target/release/singularrag --repo <corpus> walk --questions <repo>/eval/walks-repo.toml --budget 4096
    ```
 
    It prints a row per walk, then footers. The record at this setting is:
@@ -55,11 +75,13 @@ The walks are the check that the views still reach the answers they reached befo
    walks 10/12
    ```
 
-4. Run the handbook walks.
+6. Run the handbook walks.
 
    ```sh
-   singularrag --repo <corpus> walk --questions <repo>/eval/walks-handbook.toml --budget 4096
+   <repo>/target/release/singularrag --repo <corpus> walk --questions <repo>/eval/walks-handbook.toml --budget 4096
    ```
+
+   It prints a row per walk and ends:
 
    ```text
    walks 4/4 locate
@@ -68,11 +90,13 @@ The walks are the check that the views still reach the answers they reached befo
    walks 12/12
    ```
 
-5. Run the hono walks.
+7. Run the hono walks.
 
    ```sh
-   singularrag --repo <corpus> walk --questions <repo>/eval/walks-hono.toml --budget 4096
+   <repo>/target/release/singularrag --repo <corpus> walk --questions <repo>/eval/walks-hono.toml --budget 4096
    ```
+
+   It prints a row per walk and ends:
 
    ```text
    walks 1/4 locate
@@ -81,11 +105,13 @@ The walks are the check that the views still reach the answers they reached befo
    walks 8/12
    ```
 
-6. Run the umami walks.
+8. Run the umami walks.
 
    ```sh
-   singularrag --repo <corpus> walk --questions <repo>/eval/walks-umami.toml --budget 4096
+   <repo>/target/release/singularrag --repo <corpus> walk --questions <repo>/eval/walks-umami.toml --budget 4096
    ```
+
+   It prints a row per walk and ends:
 
    ```text
    walks 4/4 locate
@@ -94,10 +120,10 @@ The walks are the check that the views still reach the answers they reached befo
    walks 12/12
    ```
 
-7. Repeat steps 3 to 6 with `--budget 2048`, and at both budgets with `--no-models`, which gives the seeds-off row. A seeds-on run needs Ollama with the configured models.
+9. Repeat steps 5 to 8 with `--budget 2048`, and at both budgets with `--no-models`, which gives the seeds-off row.
 
    ```sh
-   singularrag --repo <corpus> walk --questions <repo>/eval/walks-repo.toml --budget 2048 --no-models
+   <repo>/target/release/singularrag --repo <corpus> walk --questions <repo>/eval/walks-repo.toml --budget 2048 --no-models
    ```
 
    It prints the same report; only locate walks can differ from the seeds-on run.
@@ -112,6 +138,7 @@ The walks are the check that the views still reach the answers they reached befo
 ## Related
 
 - [Walks](../components/walks.md): what each kind grades
+- [CLI](../interfaces/cli.md): `walk` and `doctor`
 - [Pin a corpus](pin-a-corpus.md): creating a checkout that is missing
 - [Re-extract a corpus](re-extract-a-corpus.md): refilling the knowledge rows
 - [The person is the user](../decisions/the-person-is-the-user.md): the gate these runs serve

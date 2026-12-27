@@ -23,9 +23,9 @@ Index tables and columns as symbols of kind `table` and `column`.
 ## Consequences
 
 - One code path serves tables: a foreign key is a ref, and blast radius and the changed list work unchanged.
-- The map stays file-level: a schema file is one node, with no node per table.
+- The graph view stays file-level: a schema file is one node, with no node per table.
 - A process step reaches a table by matching names, through the implemented-by links.
-- Columns get no code links; names such as `created_at` appear nearly everywhere.
+- Code that reads or writes a column is not linked to it: table mentions in code name tables only, because names such as `created_at` appear nearly everywhere.
 - Code links to tables are by name, so a table with a common name such as `share` collects refs from strings that are not table uses (`eval/README.md`, "Schema sources").
 - Revisit when a walk fails because the file node hides the answer.
 

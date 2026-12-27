@@ -29,7 +29,7 @@ A refresh can be cut off by its deadline at any point. `docs/superpowers/specs/2
 - A vocabulary change costs one re-index of each indexed code file, which a deadline can spread over several runs.
 - Documents and schema files are never forced by the stamp, and skipped files have none.
 - `stale_count` does not count files that are only due for their stamp.
-- Revisit if re-reading all code on a schema change grows too slow for the corpora in use.
+- The cost to weigh when revisiting is that one re-read of all code per vocabulary change, spread over deadline-bounded drains.
 
 ## Related
 

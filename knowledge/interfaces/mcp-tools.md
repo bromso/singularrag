@@ -35,7 +35,7 @@ All arguments are optional: `query` (a question or identifiers), `focus_files` (
 
 ### `find_symbol`
 
-`name` is required. It matches a name exactly, by prefix, or by all the parts of a split identifier (`createSession` is `create` and `session`), not by any substring. `kind` (an exact symbol kind, such as `function`, `section` or `table`) and `limit` (default 10, clamped to 1..50) are optional. Each hit is `path:line  kind  signature`, then the number of other referencing files with up to five of them and their counts and any references within its own file, then the notes on the symbol and the file. No match reads `no symbols matched`.
+`name` is required. It matches a name exactly, by prefix, or by all the parts of a split identifier (`createSession` is `create` and `session`), not by any substring. The full-text index stems words (`porter unicode61`), so stemmed forms match too, and the prefix match applies to any word of a name. `kind` (an exact symbol kind, such as `function`, `section` or `table`) and `limit` (default 10, clamped to 1..50) are optional. Each hit is `path:line  kind  signature`, then the number of other referencing files with up to five of them and their counts and any references within its own file, then the notes on the symbol and the file. No match reads `no symbols matched`.
 
 ### `trace_path`
 
@@ -65,7 +65,7 @@ One OS thread owns the engine, opens it at the first call and takes calls one at
 
 `singularrag hook read` runs as a Claude Code `PreToolUse` hook on `Read`. It refuses at most one read per session: the first read of an indexed file before any `repo_map` call. `singularrag hook map` runs before `repo_map` and marks the session as mapped. Every other `Read`, every error included, and every `repo_map` gets an explicit `permissionDecision: "allow"`, not silence, so the hook approves those calls on the host's behalf. Both exit 0 and keep their markers in the system temporary directory.
 
-`singularrag init` installs for `--host claude`, `codex`, `copilot` or `all` (the default). For Claude it merges the two hooks into `.claude/settings.local.json`, or `.claude/settings.json` with `--project`, and a `singularrag` server into `.mcp.json`, keeping what is there. For Codex and Copilot it only prints the configuration and a line for `AGENTS.md`. Neither passes `--repo`: the server serves its working directory, and the read hook takes the `cwd` field of the hook input; see [workspace.toml](../schemas/workspace-toml.md).
+`singularrag init` installs for `--host claude`, `codex`, `copilot` or `all` (the default). For Claude it merges the two hooks into `.claude/settings.local.json`, or `.claude/settings.json` with `--project`, and a `singularrag` server into `.mcp.json`, keeping what is there. For Codex and Copilot it only prints the configuration and a line for `AGENTS.md`. Neither the hook commands nor the server entry pass `--repo`: the server serves its working directory, and the read hook takes the `cwd` field of the hook input; see [workspace.toml](../schemas/workspace-toml.md).
 
 ## Example
 

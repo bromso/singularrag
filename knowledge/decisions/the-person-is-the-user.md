@@ -18,13 +18,13 @@ Judge a release by the walks through the UI's data paths with tier one underneat
 
 ## Context
 
-`eval/README.md` ("Tier two") records five runs on three corpora. On the GitLab handbook all sixteen questions score 1.00 with and without the tools, and the tools add 46% cost. On the same questions the retrieval gate rises from 0.688 to 0.938 at 4096 tokens with the knowledge layer. The retrieval works; an agent that can search does not need it on a corpus of up to about a thousand sections. One hono run on an earlier model earns its place under the paired rule; the three runs on the later model do not.
+`eval/README.md` ("Tier two") records five runs on three corpora. On the GitLab handbook all sixteen questions score 1.00 with and without the tools, and the tools add 46% cost. On the same questions tier one at 4096 tokens reads 0.500 before extraction with seeds off, 0.688 after extraction with seeds off and 0.938 after extraction with seeds on. The retrieval works; an agent that can search does not need it on a corpus of up to about a thousand sections. One hono run on an earlier model earns its place under the paired rule; the three runs on the later model do not.
 
 The map, the knowledge graph, Journeys and the retrieval panel are what a person uses, and walks measure them (`docs/superpowers/specs/2026-10-12-singularrag-walks-design.md`).
 
 ## Alternatives set aside
 
-- Keep improving the agent side: on a small baseline, on the documents corpus the map replaces about half the searches and costs more than they do (`eval/README.md`, "Tier two on documents").
+- Keep improving the agent side: on the documents corpus the map replaces about half of the agent's searches and costs more than the searches it replaces (`eval/README.md`, "Tier two on documents").
 - Gate on both: it holds releases to a result the runs say a better map does not change.
 - Remove the MCP tools: they work, keep their tests and give an agent the same index.
 

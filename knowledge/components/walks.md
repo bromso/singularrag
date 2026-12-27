@@ -64,14 +64,16 @@ The report is one row per walk (`id`, `kind`, `pass`, then what was reached on a
 - `--no-models` changes locate walks only. Process, connection and change walks make no model call, and no walk triggers extraction.
 - A change walk never grades over a dirty tree: a revert that leaves a path behind aborts the run with an error.
 - Change walks run on a pinned clone, never on a working repository. The command enforces a clean toplevel, not which checkout it is.
+- A key the walk file format does not know is ignored without an error. A misspelled `step_text` or `implemented_by` therefore weakens its walk silently.
 - Ids are never edited, only added.
 - The gate per release: no walk that passed still fails. Tier one holds its recorded values within 0.02, and new work ships with walks of its own on a fixture and a real corpus.
 
-The committed corpora are hono at `098e119`, singularrag-pinned at `0c2ed54`, handbook-corpus at `7cf88f9` and umami at `ec0ff50`, each with a file of twelve walks. `eval/walks-ci.toml` runs over generated fixtures in `cargo test`.
+The committed walk files, twelve walks each, run against hono at `098e119`, singularrag-pinned at `0c2ed54`, handbook-corpus at `7cf88f9` and umami at `ec0ff50`, checked out outside this repository. `eval/walks-ci.toml` runs over generated fixtures in `cargo test`.
 
 ## Related
 
 - [Run the walks](../runbooks/run-the-walks.md): the commands and what they print
+- [CLI](../interfaces/cli.md): the flags of `walk`
 - [Pin a corpus](../runbooks/pin-a-corpus.md): a checkout to walk
 - [The person is the user](../decisions/the-person-is-the-user.md): why walks are the gate
 - [Map](map.md): what a locate walk reads

@@ -77,7 +77,7 @@ People also edit it by hand. It is read by:
 - The write goes to `map.toml.tmp` and is renamed over the file, so a reader never sees half a file.
 - `by` is absent or `"agent"`, and `session` and `at` are present exactly when it is `"agent"`.
 - `annotate` never changes a human note.
-- Validation runs when singularrag writes, not when it reads. A file edited by hand is only parsed, and in a named workspace also checked for root names, which makes the engine refuse to work until they are right. A write validates the whole document, so an invalid entry added by hand also makes `annotate` fail.
+- Validation runs when singularrag writes, not when it reads. A file edited by hand is only parsed, and in a named workspace also checked for root names, which makes the engine refuse to work until they are right. A write validates the whole document, so an invalid entry added by hand also makes `annotate` fail. The exception is a removal that finds no note of the agent's: it writes nothing, so it validates nothing and succeeds.
 - Through either write path `deny.extra_patterns` only grows. The built-in patterns cannot be removed at all.
 - `PUT /api/map` can guard against a concurrent change: the client sends the `version` it read, the file's modification time in milliseconds, and gets 409 if it moved. The check and the write are not one atomic step. `annotate` takes no version: it rereads the file when the modification time has moved and then writes.
 
