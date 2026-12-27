@@ -1,5 +1,6 @@
 # Log
 
+- 2026-12-27 added the MCP tools, the HTTP API, map.toml, workspace.toml and the generated CLI reference
 - 2026-12-27 added ranking, map, the knowledge layer and journeys
 - 2026-12-27 added indexer, store, extraction and the index tables
 - 2026-12-27 added the ten terms

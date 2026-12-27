@@ -20,11 +20,8 @@ jobs:
           bun run typecheck
           bun test
           bun run build
-      # A later task runs this lint after the cargo build, with --with-binary target/debug/singularrag.
       - name: Knowledge bundle
-        run: |
-          bun test knowledge/
-          bun knowledge/lint.ts --check
+        run: bun test knowledge/
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -32,3 +29,6 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --workspace --locked
+      - run: cargo build -p singularrag --locked
+      - name: Knowledge bundle lint
+        run: bun knowledge/lint.ts --check --with-binary target/debug/singularrag
