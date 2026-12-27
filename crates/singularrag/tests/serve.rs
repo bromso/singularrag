@@ -391,6 +391,52 @@ async fn exclude_via_put_map_changes_the_next_retrieval() {
     assert_eq!(e["field"], "pin[0].path");
 }
 
+/// In a named workspace every authored path starts with a root name. The engine refuses
+/// a map that breaks this, so the route must refuse it too: saved, it would make every
+/// later engine call fail while the save itself reported success.
+#[tokio::test]
+async fn put_map_refuses_a_path_without_a_root_name_in_a_named_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    singularrag_core::fixture::write_workspace(dir.path());
+    let s = spawn(dir.path());
+    let map_file = dir.path().join(".singularrag/map.toml");
+    let before = std::fs::read_to_string(&map_file).ok();
+    let bad = serde_json::json!({ "pin": [], "exclude": [{ "path": "src/util/" }], "note": [], "boundary": [], "deny": { "extra_patterns": [] } });
+    let r = client()
+        .put(format!("{}/api/map", s.url))
+        .bearer_auth(&s.token)
+        .json(&bad)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 422, "{}", r.text().await.unwrap());
+    let e: serde_json::Value = r.json().await.unwrap();
+    assert_eq!(e["field"], "exclude[0].path");
+    let msg = e["error"].as_str().unwrap();
+    assert!(msg.contains("app") && msg.contains("notes"), "{msg}");
+    assert_eq!(
+        std::fs::read_to_string(&map_file).ok(),
+        before,
+        "a refused map is not written"
+    );
+    let good = serde_json::json!({ "pin": [], "exclude": [{ "path": "app/src/util/" }], "note": [], "boundary": [], "deny": { "extra_patterns": [] } });
+    let r = client()
+        .put(format!("{}/api/map", s.url))
+        .bearer_auth(&s.token)
+        .json(&good)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
+    let r = client()
+        .get(format!("{}/api/tree", s.url))
+        .bearer_auth(&s.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "the engine still answers after the save");
+}
+
 /// C1: `PUT /api/map` is compare-and-swap. A hand edit to `map.toml` between a GET and a
 /// PUT must not be silently overwritten: the stale `expected_version` is refused with 409
 /// and the caller is handed the current document to rebuild its edit on.

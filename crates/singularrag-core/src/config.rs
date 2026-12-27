@@ -448,35 +448,49 @@ impl MapConfig {
     /// In a named workspace every authored path starts with a root name (documents spec
     /// §2). `names` empty means an unnamed workspace, where any relative path is fine.
     pub fn check_roots(&self, names: &[&str]) -> Result<()> {
-        if names.is_empty() {
-            return Ok(());
+        match self.root_violation(names) {
+            None => Ok(()),
+            Some(v) => Err(Error::Config(format!(
+                "map.toml: {} {}",
+                v.field, v.message
+            ))),
         }
-        let check = |field: String, p: &str| -> Result<()> {
+    }
+
+    /// The first authored path that breaks the rule `check_roots` enforces, with the
+    /// field it sits in, so a caller that validates a form can point at it.
+    pub fn root_violation(&self, names: &[&str]) -> Option<MapConfigError> {
+        if names.is_empty() {
+            return None;
+        }
+        let check = |field: String, p: &str| -> Option<MapConfigError> {
             let first = p.split('/').next().unwrap_or("");
             if names.contains(&first) {
-                Ok(())
+                None
             } else {
-                Err(Error::Config(format!(
-                    "map.toml: {field} {p:?} does not start with a root name ({})",
-                    names.join(", ")
-                )))
+                Some(MapConfigError {
+                    field,
+                    message: format!(
+                        "{p:?} does not start with a root name ({})",
+                        names.join(", ")
+                    ),
+                })
             }
         };
-        for (i, t) in self.pin.iter().enumerate() {
-            check(format!("pin[{i}].path"), &t.path)?;
-        }
-        for (i, t) in self.exclude.iter().enumerate() {
-            check(format!("exclude[{i}].path"), &t.path)?;
-        }
-        for (i, n) in self.note.iter().enumerate() {
-            check(format!("note[{i}].path"), &n.path)?;
-        }
-        for (i, b) in self.boundary.iter().enumerate() {
-            for (j, p) in b.paths.iter().enumerate() {
-                check(format!("boundary[{i}].paths[{j}]"), p)?;
-            }
-        }
-        Ok(())
+        let pins = self.pin.iter().enumerate();
+        let excludes = self.exclude.iter().enumerate();
+        let notes = self.note.iter().enumerate();
+        let boundaries = self.boundary.iter().enumerate().flat_map(|(i, b)| {
+            b.paths
+                .iter()
+                .enumerate()
+                .map(move |(j, p)| (format!("boundary[{i}].paths[{j}]"), p.as_str()))
+        });
+        pins.map(|(i, t)| (format!("pin[{i}].path"), t.path.as_str()))
+            .chain(excludes.map(|(i, t)| (format!("exclude[{i}].path"), t.path.as_str())))
+            .chain(notes.map(|(i, n)| (format!("note[{i}].path"), n.path.as_str())))
+            .chain(boundaries)
+            .find_map(|(field, p)| check(field, p))
     }
 }
 
