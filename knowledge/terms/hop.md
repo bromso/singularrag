@@ -23,5 +23,5 @@ A hop is one step of a traversal. From a symbol it follows refs: the first hop o
 - [Step](step.md): what links roles and systems to processes
 - [Section](section.md): what an entity hop reaches
 - [Journeys](../components/journeys.md): the processes a hop reaches
-- [Knowledge layer](../components/knowledge-layer.md): seeds by one hop
+- [Knowledge layer](../components/knowledge-layer.md): matches entities for the `entities` tool, whose step hop the seeds of `repo_map` do not take
 - [Walks](../components/walks.md): a connection walk's bound

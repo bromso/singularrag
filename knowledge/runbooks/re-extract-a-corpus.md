@@ -76,7 +76,7 @@ The record in `eval/README.md` gives the cost on `qwen2.5:7b-instruct` with noth
   sqlite3 <corpus>/.singularrag/index.db "SELECT (SELECT COUNT(*) FROM entities), (SELECT COUNT(*) FROM entities WHERE type = 'process'), (SELECT COUNT(*) FROM steps)"
   ```
 
-  It prints three counts, none zero. For a recorded corpus they are close to the record's, not equal: a model answers differently from run to run.
+  It prints three counts. The first is above 0, and so are the other two when the corpus describes processes. For a recorded corpus they are close to the record's, not equal: a model answers differently from run to run.
 
 - The failed sections are the ones expected.
 

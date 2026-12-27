@@ -52,7 +52,13 @@ The placeholders:
 
    It prints `HEAD is now at …` with the short hash.
 
-   For singularrag-pinned or handbook-corpus, replace steps 1 and 2: build the tree in `<corpus>` as `eval/README.md` records it, then commit it. The tree for singularrag-pinned is the "Recipe" under "First real-model run", run from `<repo>` with `<corpus>` for its `<dir>`, up to the two copied files. The tree for handbook-corpus is the GitLab handbook's `people-group` directory, described under "Tier two on the GitLab handbook".
+   For singularrag-pinned or handbook-corpus, replace steps 1 and 2: create the directory, build the tree in it as `eval/README.md` records it, then commit it.
+
+   ```sh
+   mkdir -p <corpus>
+   ```
+
+   It prints nothing. The tree for singularrag-pinned is the "Recipe" under "First real-model run", run from `<repo>` with `<corpus>` for its `<dir>`, up to the two copied files. The tree for handbook-corpus is the GitLab handbook's `people-group` directory, described under "Tier two on the GitLab handbook".
 
    ```sh
    git -C <corpus> init -q && git -C <corpus> add -A && git -C <corpus> commit -qm corpus && git -C <corpus> rev-parse --short HEAD
@@ -100,7 +106,7 @@ The placeholders:
    git -C <corpus> reset -q && git -C <corpus> checkout -- . && git -C <corpus> clean -fd
    ```
 
-   It prints `Removing <file>` for each file the edit added, and nothing otherwise. The excluded `.singularrag/` stays.
+   It prints `Removing <file>` for each file the edit added, or one `Removing <dir>/` for a new directory whatever it holds, and nothing otherwise. The excluded `.singularrag/` stays.
 
 ## Checks
 

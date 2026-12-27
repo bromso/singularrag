@@ -43,7 +43,25 @@ Two things here change a corpus. A binary whose schema version differs from a co
 
    It prints the pin (`0c2ed54` singularrag-pinned, `7cf88f9` handbook-corpus, `098e119` hono, `ec0ff50` umami) and nothing else.
 
-3. Open singularrag-pinned and handbook-corpus, the two extracted corpora, with the binary under test.
+3. For singularrag-pinned and handbook-corpus, the two extracted corpora, compare the stored schema version with the one the binary carries. The first command only reads.
+
+   ```sh
+   sqlite3 <corpus>/.singularrag/index.db "SELECT value FROM meta WHERE key='schema_version'"
+   ```
+
+   ```sh
+   grep 'pub const SCHEMA_VERSION' <repo>/crates/singularrag-core/src/store/schema.rs
+   ```
+
+   The first prints a number and the second the line that defines the constant, such as `pub const SCHEMA_VERSION: i64 = 8;`. If the numbers differ, stop and back up the index before going on, because step 4 rebuilds it and the corpus then has to be [re-extracted](re-extract-a-corpus.md).
+
+   ```sh
+   sqlite3 <corpus>/.singularrag/index.db ".backup '<backup>'"
+   ```
+
+   It prints nothing; `<backup>` is the path of a new file outside the corpus.
+
+4. Open the same two corpora with the binary under test.
 
    ```sh
    <repo>/target/release/singularrag --repo <corpus> doctor
@@ -51,7 +69,7 @@ Two things here change a corpus. A binary whose schema version differs from a co
 
    It prints `ollama: ok (<url>)`, both models as `pulled`, the embedding dimension and a line starting `pending: 0 sections`; failed sections may be above 0. With Ollama down a seeds-on run silently becomes a seeds-off one, because `walk` discards the map text that would say `models: unavailable`.
 
-4. Confirm that the same two corpora still hold their extraction, after step 3 has opened them.
+5. Confirm that the same two corpora still hold their extraction, after step 4 has opened them.
 
    ```sh
    sqlite3 <corpus>/.singularrag/index.db "SELECT (SELECT COUNT(*) FROM entities), (SELECT COUNT(*) FROM steps)"
@@ -59,7 +77,7 @@ Two things here change a corpus. A binary whose schema version differs from a co
 
    It prints two non-zero counts, such as `3003|3595` for handbook-corpus. Zeros mean the corpus needs [re-extraction](re-extract-a-corpus.md) first.
 
-5. Run the repository walks.
+6. Run the repository walks.
 
    ```sh
    <repo>/target/release/singularrag --repo <corpus> walk --questions <repo>/eval/walks-repo.toml --budget 4096
@@ -75,7 +93,7 @@ Two things here change a corpus. A binary whose schema version differs from a co
    walks 10/12
    ```
 
-6. Run the handbook walks.
+7. Run the handbook walks.
 
    ```sh
    <repo>/target/release/singularrag --repo <corpus> walk --questions <repo>/eval/walks-handbook.toml --budget 4096
@@ -90,7 +108,7 @@ Two things here change a corpus. A binary whose schema version differs from a co
    walks 12/12
    ```
 
-7. Run the hono walks.
+8. Run the hono walks.
 
    ```sh
    <repo>/target/release/singularrag --repo <corpus> walk --questions <repo>/eval/walks-hono.toml --budget 4096
@@ -105,7 +123,7 @@ Two things here change a corpus. A binary whose schema version differs from a co
    walks 8/12
    ```
 
-8. Run the umami walks.
+9. Run the umami walks.
 
    ```sh
    <repo>/target/release/singularrag --repo <corpus> walk --questions <repo>/eval/walks-umami.toml --budget 4096
@@ -120,13 +138,13 @@ Two things here change a corpus. A binary whose schema version differs from a co
    walks 12/12
    ```
 
-9. Repeat steps 5 to 8 with `--budget 2048`, and at both budgets with `--no-models`, which gives the seeds-off row.
+10. Repeat steps 6 to 9 with `--budget 2048`, and at both budgets with `--no-models`, which gives the seeds-off row.
 
-   ```sh
-   <repo>/target/release/singularrag --repo <corpus> walk --questions <repo>/eval/walks-repo.toml --budget 2048 --no-models
-   ```
+    ```sh
+    <repo>/target/release/singularrag --repo <corpus> walk --questions <repo>/eval/walks-repo.toml --budget 2048 --no-models
+    ```
 
-   It prints the same report; only locate walks can differ from the seeds-on run.
+    It prints the same report; only locate walks can differ from the seeds-on run.
 
 ## Checks
 

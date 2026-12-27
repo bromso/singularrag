@@ -68,7 +68,7 @@ The report is one row per walk (`id`, `kind`, `pass`, then what was reached on a
 - Ids are never edited, only added.
 - The gate per release: no walk that passed still fails. Tier one holds its recorded values within 0.02, and new work ships with walks of its own on a fixture and a real corpus.
 
-The committed walk files, twelve walks each, run against hono at `098e119`, singularrag-pinned at `0c2ed54`, handbook-corpus at `7cf88f9` and umami at `ec0ff50`, checked out outside this repository. `eval/walks-ci.toml` runs over generated fixtures in `cargo test`.
+The four corpus walk files, twelve walks each, run against hono at `098e119`, singularrag-pinned at `0c2ed54`, handbook-corpus at `7cf88f9` and umami at `ec0ff50`, checked out outside this repository. `eval/walks-ci.toml` runs over generated fixtures in `cargo test`.
 
 ## Related
 
