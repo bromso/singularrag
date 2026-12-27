@@ -158,7 +158,10 @@ fn main() -> anyhow::Result<()> {
     if let Cmd::Hook { event } = cli.cmd {
         let mut input = String::new();
         let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
-        println!("{}", hook::run(event, cli.repo.clone(), &input));
+        let out = hook::run(event, cli.repo.clone(), &input);
+        if !out.is_empty() {
+            println!("{out}");
+        }
         return Ok(());
     }
     let root = cli.repo.unwrap_or(std::env::current_dir()?);

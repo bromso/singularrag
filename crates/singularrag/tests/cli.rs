@@ -227,10 +227,7 @@ fn hook_read_reads_stdin_and_prints_a_decision() {
     again
         .args(["--repo", dir.path().to_str().unwrap(), "hook", "read"])
         .write_stdin(input);
-    again
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("\"permissionDecision\":\"allow\""));
+    again.assert().success().stdout(predicate::str::is_empty());
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join("singularrag-hook").join(&session));
 }
 
