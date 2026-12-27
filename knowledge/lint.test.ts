@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lint, isoDate, splitFrontmatter, readConcept, repoPaths, resolveLink, generateIndexes, main, GENERATED_MARK, TYPES, DIRS } from "./lint";
+import { lint, isoDate, splitFrontmatter, readConcept, repoPaths, resolveLink, generateIndexes, main, GENERATED_MARK, TYPES, DIRS, gitLastCommit, gitFirstCommit, gitHasChanges } from "./lint";
 
 const FIXTURE = join(import.meta.dir, "__fixtures__", "conformant");
 let root: string;
@@ -610,5 +611,156 @@ describe("log", () => {
     expect(m).toHaveLength(1);
     expect(m[0]).toStartWith("line 4 ");
     expect(m[0]).toContain("newest first");
+  });
+});
+
+/** A repository over the fixture, independent of the developer's git config; `commit` dates author and committer. */
+function gitRepo(dir: string) {
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const git = (args: string[], date?: string) => {
+    const dated = date ? { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : {};
+    const fixed = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
+    execFileSync("git", [...fixed, ...args], { cwd: dir, stdio: "pipe", env: { ...env, ...dated } });
+  };
+  const commit = (date: string) => {
+    git(["add", "-A"]);
+    git(["commit", "-q", "--allow-empty", "-m", "c"], date);
+  };
+  git(["init", "-q", "-b", "main"]);
+  commit("2026-10-01T10:00:00Z");
+  return { git, commit };
+}
+
+describe("staleness", () => {
+  const ENGINE = "components/engine.md"; // the one stable concept: resource src/engine.rs, verified 2026-10-30
+  /** The lint with its real git defaults. */
+  const real = (now = "2026-10-30T12:00:00Z") => lint(bundle, root, { now: new Date(now) });
+  const change = (text: string, rel = "src/engine.rs") => writeFileSync(join(root, rel), `// ${text}\n`);
+  const verify = (at: string) => edit(ENGINE, (s) => s.replace("at: 2026-10-30 }", `at: ${at} }`));
+
+  test("a stable concept whose resource changed after its verification is E9", async () => {
+    const g = gitRepo(root);
+    change("changed");
+    g.commit("2026-11-01T10:00:00Z");
+    const r = await real("2026-11-05T12:00:00Z");
+    expect(pairs(r)).toEqual([["E9", ENGINE]]);
+    expect(r.errors[0].message).toBe(
+      "stale: `src/engine.rs` changed in a commit dated 2026-11-01, after the last verification (2026-10-30); add a `verified` entry after re-reading the concept, or set `status: draft`",
+    );
+    expect(r.warnings.filter((w) => w.code === "W7")).toEqual([]);
+  });
+
+  test("a_same_day_commit_is_fresh_and_a_next_day_commit_is_stale", async () => {
+    const g = gitRepo(root);
+    change("same day");
+    g.commit("2026-10-30T23:00:00+02:00");
+    expect((await real()).errors).toEqual([]);
+    change("next day"); // still 2026-10-30 in UTC, but not where it was committed
+    g.commit("2026-10-31T00:30:00+02:00");
+    expect(pairs(await real())).toEqual([["E9", ENGINE]]);
+  });
+
+  test("a full-instant verification is compared as an instant", async () => {
+    const g = gitRepo(root);
+    change("committed");
+    g.commit("2026-10-30T12:00:00+02:00"); // 10:00Z
+    verify("2026-10-30T10:00:00Z");
+    expect((await real()).errors).toEqual([]);
+    edit(ENGINE, (s) => s.replace("at: 2026-10-30T10:00:00Z", "at: 2026-10-30T09:59:59Z"));
+    const r = await real();
+    expect(pairs(r)).toEqual([["E9", ENGINE]]);
+    expect(r.errors[0].message).toContain("2026-10-30T12:00:00+02:00");
+    expect(r.errors[0].message).toContain("2026-10-30T09:59:59Z");
+  });
+
+  test("a draft, a deprecated or a re-verified concept is not stale", async () => {
+    const g = gitRepo(root);
+    change("changed");
+    g.commit("2026-11-01T10:00:00Z");
+    for (const status of ["draft", "deprecated"]) {
+      edit(ENGINE, (s) => s.replace(/status: \w+/, `status: ${status}`));
+      expect((await real()).errors).toEqual([]);
+    }
+    edit(ENGINE, (s) => s.replace(/status: \w+/, "status: stable").replace("at: 2026-10-30 }", "at: 2026-10-30 }\n  - { by: human:jonas, at: 2026-11-02 }"));
+    expect((await real()).errors).toEqual([]);
+  });
+
+  test("a generated concept is verified by generated.at", async () => {
+    const g = gitRepo(root);
+    change("changed");
+    g.commit("2026-11-01T10:00:00Z");
+    edit(ENGINE, (s) => s.replace("status: stable", "status: stable\ngenerated: { by: process:test, at: 2026-11-01T11:00:00Z }"));
+    expect((await real()).errors).toEqual([]);
+    edit(ENGINE, (s) => s.replace("at: 2026-11-01T11:00:00Z", "at: 2026-10-31T11:00:00Z").replace("at: 2026-10-30 }", "at: 2026-12-01 }"));
+    const r = await real();
+    expect(pairs(r)).toEqual([["E9", ENGINE]]);
+    expect(r.errors[0].message).toContain("regenerate");
+  });
+
+  test("a source path counts too, once, and an untracked or missing path is not E9", async () => {
+    const g = gitRepo(root);
+    mkdirSync(join(root, "docs"));
+    change("spec", "docs/spec.md");
+    g.commit("2026-11-01T10:00:00Z");
+    edit(ENGINE, (s) => s.replace("resource: src/engine.rs", "resource: src/engine.rs\nsources:\n  - { resource: docs/spec.md#a }\n  - { resource: docs/spec.md#b }"));
+    expect(pairs(await real())).toEqual([["E9", ENGINE]]);
+    change("untracked", "docs/uncommitted.md");
+    edit(ENGINE, (s) => s.replaceAll("docs/spec.md", "docs/uncommitted.md"));
+    expect((await real("2026-11-05T12:00:00Z")).errors).toEqual([]);
+    edit(ENGINE, (s) => s.replaceAll("docs/uncommitted.md", "docs/spec.md"));
+    rmSync(join(root, "docs", "spec.md"));
+    g.commit("2026-11-02T10:00:00Z");
+    expect(codes(await real())).toEqual(["E5", "E5"]);
+  });
+
+  test("a modified or staged resource counts as changed today", async () => {
+    const g = gitRepo(root);
+    change("dirty");
+    for (const stage of [false, true]) {
+      if (stage) g.git(["add", "-A"]);
+      const r = await real("2026-11-05T12:00:00Z");
+      expect(pairs(r)).toEqual([["E9", ENGINE]]);
+      expect(r.errors[0].message).toContain("`src/engine.rs` has uncommitted changes");
+      expect(r.errors[0].message).toContain("2026-10-30");
+    }
+  });
+
+  test("a dirty resource verified today is fresh", async () => {
+    gitRepo(root);
+    change("dirty");
+    verify("2026-11-05");
+    expect((await real("2026-11-05T12:00:00Z")).errors).toEqual([]);
+  });
+
+  test("the dirty check is injectable", async () => {
+    const r = await run({ gitDirty: async (p: string) => p === "src/engine.rs", now: new Date("2026-11-05T12:00:00Z") });
+    expect(pairs(r)).toEqual([["E9", ENGINE]]);
+  });
+
+  test("the git helpers answer null or false outside a repository", async () => {
+    expect(await gitLastCommit(root, "src/engine.rs")).toBeNull();
+    expect(await gitFirstCommit(root, "src/engine.rs")).toBeNull();
+    expect(await gitHasChanges(root, "src/engine.rs")).toBe(false);
+  });
+
+  test("no git history is one W7 on the bundle, unless git is doubled", async () => {
+    const w7 = async () => (await real()).warnings.filter((w) => w.code === "W7");
+    const expected = [{ code: "W7", file: ".", message: "no git history: staleness was not checked" }];
+    expect(await w7()).toEqual(expected);
+    expect((await run()).warnings.filter((w) => w.code === "W7")).toEqual([]);
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    expect(await w7()).toEqual(expected); // a repository without a commit
+  });
+
+  test("a draft without verified ages from its first commit for W3", async () => {
+    const g = gitRepo(root);
+    edit("terms/run.md", (s) => s + "\nLater.\n");
+    g.commit("2027-01-31T10:00:00Z");
+    expect(await gitFirstCommit(root, "knowledge/terms/run.md")).toStartWith("2026-10-01");
+    expect(await gitLastCommit(root, "knowledge/terms/run.md")).toStartWith("2027-01-31");
+    const r = await real("2027-02-01T00:00:00Z");
+    expect(r.warnings.filter((w) => w.code === "W3").map((w) => w.file).sort()).toEqual([
+      "decisions/engine-in-rust.md", "interfaces/engine-run.md", "runbooks/run-it.md", "schemas/run-shape.md", "terms/run.md",
+    ]);
   });
 });

@@ -18,8 +18,12 @@ export type Concept = {
 export type LintResult = { errors: Finding[]; warnings: Finding[]; indexes: Map<string, string>; concepts: Concept[] };
 export type LintOptions = {
   now?: Date;
-  /** ISO instant of the last commit touching a repo-relative path, or null when unknown. */
+  /** `%cI` of the last commit touching a repo-relative path, or null when unknown. */
   gitDate?: (repoPath: string) => Promise<string | null>;
+  /** Whether a repo-relative path has modified or staged changes. */
+  gitDirty?: (repoPath: string) => Promise<boolean>;
+  /** `%cI` of the commit that added a repo-relative path; a `gitDate` double stands in for it too. */
+  gitFirst?: (repoPath: string) => Promise<string | null>;
   binary?: string;
 };
 
@@ -210,6 +214,12 @@ function existsExact(base: string, rel: string): boolean {
   return true;
 }
 
+/** Whether a `resource` or `sources` path names something inside the checkout. */
+function inRepository(repoRoot: string, p: string): boolean {
+  const n = posix.normalize(p);
+  return p !== "" && !posix.isAbsolute(p) && n !== ".." && !n.startsWith("../") && existsExact(repoRoot, p);
+}
+
 function checkPaths(c: Concept, repoRoot: string, bundleDir: string, errors: Finding[]) {
   const f = (code: string, message: string) => errors.push({ code, file: c.file, message });
   const sources = c.fm.sources;
@@ -217,9 +227,7 @@ function checkPaths(c: Concept, repoRoot: string, bundleDir: string, errors: Fin
     f("E5", "`sources` must be a list of mappings, each with a string `resource`");
   }
   for (const p of repoPaths(c)) {
-    const n = posix.normalize(p);
-    const inRepo = p !== "" && !posix.isAbsolute(p) && n !== ".." && !n.startsWith("../");
-    if (!inRepo || !existsExact(repoRoot, p)) f("E5", `path \`${p}\` does not exist in the repository`);
+    if (!inRepository(repoRoot, p)) f("E5", `path \`${p}\` does not exist in the repository`);
   }
   for (const t of c.links) {
     const r = resolveLink(c.file, t);
@@ -235,6 +243,83 @@ function checkPaths(c: Concept, repoRoot: string, bundleDir: string, errors: Fin
 
 const DAY_MS = 86_400_000;
 
+/** The output of a git command, or null when git fails. */
+function git(repoRoot: string, args: string[]): string | null {
+  try {
+    const flags = ["--no-optional-locks", "--literal-pathspecs"];
+    const r = Bun.spawnSync(["git", ...flags, ...args], { cwd: repoRoot, stdout: "pipe", stderr: "pipe" });
+    return r.exitCode === 0 ? r.stdout.toString() : null;
+  } catch {
+    return null; // no git to run
+  }
+}
+
+/** Committer dates (`%cI`) of the commits touching a path, newest first. */
+function commitDates(repoRoot: string, args: string[]): string[] {
+  const out = git(repoRoot, ["log", "--no-show-signature", "--format=%cI", ...args]);
+  return out?.split("\n").filter((l) => l !== "") ?? [];
+}
+
+export async function gitLastCommit(repoRoot: string, repoPath: string): Promise<string | null> {
+  return commitDates(repoRoot, ["-1", "--", repoPath])[0] ?? null;
+}
+
+export async function gitFirstCommit(repoRoot: string, repoPath: string): Promise<string | null> {
+  return commitDates(repoRoot, ["--diff-filter=A", "--", repoPath]).at(-1) ?? null;
+}
+
+/** Modified or staged; an untracked file has no history to be stale against. */
+export async function gitHasChanges(repoRoot: string, repoPath: string): Promise<boolean> {
+  const out = git(repoRoot, ["status", "--porcelain", "--", repoPath]);
+  return out?.split("\n").some((l) => l !== "" && !l.startsWith("??")) ?? false;
+}
+
+/** The calendar date in this machine's time zone, as `%cI` would write it for a commit made now. */
+const localDay = (d: Date) =>
+  [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+
+/** The dates a concept counts as verified: `generated.at` for a generated one, else each `verified.at`. */
+function verifications(c: Concept): string[] {
+  const stamps = isStamp(c.fm.generated) ? [c.fm.generated] : Array.isArray(c.fm.verified) ? c.fm.verified : [];
+  return stamps.filter(isStamp).map((v: any) => isoDate(v.at)!);
+}
+
+/** A date-only verification covers its whole day where the change was committed; an instant, up to itself. */
+const covers = (at: string, change: { day: string; instant: number }) =>
+  at.length === 10 ? change.day <= at : change.instant <= Date.parse(at);
+
+async function checkStale(
+  c: Concept,
+  repoRoot: string,
+  now: Date,
+  gitDate: NonNullable<LintOptions["gitDate"]>,
+  gitDirty: NonNullable<LintOptions["gitDirty"]>,
+  errors: Finding[],
+) {
+  if (c.fm.status !== "stable") return;
+  const dates = verifications(c);
+  if (!dates.length) return; // E4 already reported
+  const newest = dates.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
+  const wayOut = isStamp(c.fm.generated) ? "regenerate it" : "add a `verified` entry after re-reading the concept";
+  for (const p of new Set(repoPaths(c))) {
+    if (!inRepository(repoRoot, p)) continue; // E5 already reported
+    let change: { day: string; instant: number };
+    let what: string;
+    if (await gitDirty(p)) {
+      change = { day: localDay(now), instant: now.getTime() };
+      what = `has uncommitted changes, counted as changed today (${change.day}),`;
+    } else {
+      const iso = await gitDate(p);
+      if (!iso) continue;
+      change = { day: iso.slice(0, 10), instant: Date.parse(iso) };
+      what = `changed in a commit dated ${newest.length === 10 ? change.day : iso},`;
+    }
+    if (dates.some((at) => covers(at, change))) continue;
+    const message = `stale: \`${p}\` ${what} after the last verification (${newest}); ${wayOut}, or set \`status: draft\``;
+    errors.push({ code: "E9", file: c.file, message });
+  }
+}
+
 /** The `## Related` section: from its heading to the next one. */
 function related(prose: string): string {
   const lines = prose.split("\n");
@@ -244,7 +329,12 @@ function related(prose: string): string {
   return lines.slice(start + 1, end < 0 ? undefined : end).join("\n");
 }
 
-function checkWarnings(concepts: Concept[], now: Date, warnings: Finding[]) {
+async function checkWarnings(
+  concepts: Concept[],
+  now: Date,
+  firstCommit: (c: Concept) => Promise<string | null>,
+  warnings: Finding[],
+) {
   const tagCount = new Map<string, number>();
   const linked = new Set<string>();
   const files = new Set(concepts.map((c) => c.file));
@@ -259,9 +349,13 @@ function checkWarnings(concepts: Concept[], now: Date, warnings: Finding[]) {
     const w = (code: string, message: string) => warnings.push({ code, file: c.file, message });
     for (const t of tagsOf(c)) if (tagCount.get(t) === 1) w("W1", `tag \`${t}\` is used by this concept only`);
     if (!linked.has(c.file)) w("W2", "no other concept links here");
-    if (c.fm.status === "draft" && Array.isArray(c.fm.verified)) {
-      const dates = c.fm.verified.map((v: any) => isoDate(v?.at)).filter((d) => d !== null).map((d) => Date.parse(d));
-      if (dates.length && now.getTime() - Math.max(...dates) > 90 * DAY_MS) w("W3", "draft for more than 90 days");
+    if (c.fm.status === "draft") {
+      const verified = Array.isArray(c.fm.verified) ? c.fm.verified : [];
+      let dates = verified.map((v: any) => isoDate(v?.at)).filter((d) => d !== null);
+      if (!dates.length) dates = [await firstCommit(c)].filter((d) => d !== null);
+      if (dates.length && now.getTime() - Math.max(...dates.map((d) => Date.parse(d))) > 90 * DAY_MS) {
+        w("W3", "draft for more than 90 days");
+      }
     }
     if (c.body.replace(/\n$/, "").split("\n").length > 400) w("W4", "body is over 400 lines");
     const prose = stripCode(c.prose);
@@ -390,13 +484,24 @@ export async function lint(bundleDir: string, repoRoot: string, opts: LintOption
     }
   }
   for (const c of concepts) checkPaths(c, repoRoot, bundleDir, errors);
-  checkWarnings(concepts, opts.now ?? new Date(), warnings);
+  const now = opts.now ?? new Date();
+  const gitDate = opts.gitDate ?? ((p: string) => gitLastCommit(repoRoot, p));
+  const gitDirty = opts.gitDirty ?? ((p: string) => gitHasChanges(repoRoot, p));
+  const gitFirst = opts.gitFirst ?? opts.gitDate ?? ((p: string) => gitFirstCommit(repoRoot, p));
+  // Without history nothing can be stale, which must not read as fresh. A doubled `gitDate` needs no repository.
+  if (!opts.gitDate && git(repoRoot, ["rev-parse", "--verify", "-q", "HEAD"]) === null) {
+    warnings.push({ code: "W7", file: ".", message: "no git history: staleness was not checked" });
+  } else {
+    for (const c of concepts) await checkStale(c, repoRoot, now, gitDate, gitDirty, errors);
+  }
+  const bundleRel = posix.relative(repoRoot, bundleDir);
+  await checkWarnings(concepts, now, (c) => gitFirst(posix.join(bundleRel, c.file)), warnings);
   const indexes = generateIndexes(bundleDir, concepts);
   // Neither compared nor written: the concept's own error keeps the lint red.
   for (const dir of unlisted) indexes.delete(`${dir}/index.md`);
   checkIndexes(bundleDir, indexes, errors);
   checkLog(bundleDir, errors);
-  // Task 4: staleness; Task 5: generated CLI reference.
+  // Task 5: generated CLI reference.
   return { errors, warnings, indexes, concepts };
 }
 
