@@ -18,3 +18,5 @@ Freshness is the state of the index as the first line of a tool response reports
 - [Retrieval](retrieval.md): records the index version and stale count
 - [Section](section.md): what waits in the extraction queue
 - [Budget](budget.md): the other limit on a map
+- [Map](../components/map.md): prints it
+- [Indexer](../components/indexer.md): counts what is left to index

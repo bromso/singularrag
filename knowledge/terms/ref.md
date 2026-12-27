@@ -24,3 +24,5 @@ A ref is one row in `refs`: the mentioning `file_id`, a `name` and a `line`. Ref
 - [Symbol](symbol.md): what a ref points at by name
 - [Hop](hop.md): one step along refs
 - [Reason](reason.md): where referencing files are reported
+- [Extraction](../components/extraction.md): produces refs
+- [Ranking](../components/ranking.md): builds edges from them

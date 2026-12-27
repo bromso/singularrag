@@ -76,7 +76,7 @@ The seeds add to a file's starting weight, each at most once per file:
 - `referenced_by` holds at most five files per symbol, by ref count and then path.
 - Without models, name-matched entities and the `implements` seeds of name-matched processes still apply.
 - `--no-models` on `eval` and `walk` withholds the `semantic` and `theme` seeds and every entity found by vector.
-- The UI reads `seeds` for the exact strings `focus` and `pinned` and the prefix `query:`, so renaming one silently changes what the panel says.
+- The UI reads `seeds` for the exact string `focus` and the prefix `query:`, so renaming either silently changes what the panel says. It also reads `pinned`, which the `pinned` flag backs up.
 - A reason is set only from data the score used or the index holds, because the UI turns each field into a statement to the person.
 
 ## Related
@@ -88,3 +88,5 @@ The seeds add to a file's starting weight, each at most once per file:
 - [Budget](../terms/budget.md): the limit the map applies
 - [Reason](../terms/reason.md): what is stored for each item
 - [Ref](../terms/ref.md): what an edge is made of
+- [map.toml](../schemas/map-toml.md): pins, notes and excludes
+- [Symbol](../terms/symbol.md): what is ranked

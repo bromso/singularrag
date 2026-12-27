@@ -20,3 +20,5 @@ A budget is the token limit of a `repo_map` call, counted as characters divided 
 - [Retrieval](retrieval.md): stores what was served and cut
 - [Symbol](symbol.md): the unit the budget admits
 - [Freshness](freshness.md): the first line of the map
+- [Map](../components/map.md): fits the text to it
+- [Walks](../components/walks.md): a locate walk's bound

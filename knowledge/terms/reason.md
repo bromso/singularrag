@@ -20,3 +20,5 @@ A reason set records why a symbol was returned: for `repo_map`, its score, the P
 - [Seed](seed.md): one kind of reason
 - [Retrieval](retrieval.md): where reasons are stored
 - [Ref](ref.md): the source of referencing files
+- [Ranking](../components/ranking.md): sets it
+- [HTTP API](../interfaces/http-api.md): serves it to the page

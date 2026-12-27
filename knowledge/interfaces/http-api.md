@@ -95,3 +95,7 @@ An entity is `{id, name, type, description, mentions}`, a relation `{id, src, ds
 - [CLI](cli.md): the `serve` command
 - [MCP tools](mcp-tools.md): the same index for an agent
 - [workspace.toml](../schemas/workspace-toml.md): the roots in `status`
+- [Knowledge layer](../components/knowledge-layer.md): the entities
+- [Walks](../components/walks.md): grades the same queries
+- [Reason](../terms/reason.md): shown per retrieved item
+- [The person is the user](../decisions/the-person-is-the-user.md): whom the page serves

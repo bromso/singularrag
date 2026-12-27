@@ -9,3 +9,4 @@ The units of the architecture, one responsibility each.
 * [Map](map.md) - Renders ranked symbols into the budgeted repo_map text and defines the header line that tool responses start with.
 * [Ranking](ranking.md) - Scores symbols by personalised PageRank over the file graph, seeded by the query, the configuration and the knowledge layer.
 * [Store](store.md) - One SQLite connection to .singularrag/index.db that creates the schema and rebuilds it when the version differs.
+* [Walks](walks.md) - Runs scripted questions against the data paths the UI renders and reports, per walk, whether the gold answer is reachable.

@@ -39,9 +39,9 @@ Decide which files are indexed, skipped, re-indexed or removed, and write the re
 ## Invariants
 
 - A change to what a refresh writes for a file (extraction, content skip rules, secret rules) needs a `SCHEMA_VERSION` bump, or unchanged files keep their old rows. There is no extractor version: an unchanged file is not parsed again, and only the vocabulary stamp forces one, for code.
-- A skip decided from the file (too large, secret, parse error and the like) stores its real `mtime_ms` and `size`, so it is not read again until it changes. A skip decided by the walk stores 0 and 0, so the file is picked up once its deny pattern is lifted.
+- A skip decided from the file (too large, secret, parse error and the like) stores its real `mtime_ms` and `size`, so it is not read again until it changes. A skip decided by the walk (`denylisted`, `outside-root`) stores 0 and 0, so the file is read as changed once the walk returns it again: its deny pattern lifted, or its link resolving inside the root.
 - A refresh is not one transaction. Each file commits on its own and so does the removal pass. A refresh that fails keeps what it has written and leaves `index_version` and `indexed_at_ms` old, and a file counted in `remaining` keeps its old rows.
-- Removal is by absence from the walk: every known path that the walk returns neither to read nor as a skip is deleted, knowledge rows included, whatever the deadline. A walk change that drops entries destroys their extraction.
+- Removal is by absence from the walk: every known path that the walk returns neither to read nor as a skip is deleted, knowledge rows included, whatever the deadline. A walk change that drops entries deletes their knowledge rows; the cached model answers survive.
 - The indexer takes no lock. A caller holds the `indexer_lock` row around a refresh, as `Engine::refresh` does, so two processes do not write the same file rows at once.
 - A skipped file has a `files` row with a `skipped_reason` and no symbols. The reasons are `denylisted`, `outside-root`, `too-large` (over `MAX_FILE_BYTES`, 1 MiB, or for a document over `DOC_MAX_BYTES`, 256 KiB), `lockfile`, `unsupported-language`, `binary`, `not-utf8`, `minified`, `secret-like content`, `parse-error` and `unreadable`.
 - The secret check runs before any parser and skips the whole file, so no part of a secret-like file reaches a table.
@@ -66,3 +66,9 @@ Decide which files are indexed, skipped, re-indexed or removed, and write the re
 - [Symbol](../terms/symbol.md): a definition row
 - [Ref](../terms/ref.md): a mention row
 - [Freshness](../terms/freshness.md): how `remaining` is reported
+- [Knowledge layer](knowledge-layer.md): works the sections it queues
+- [map.toml](../schemas/map-toml.md): the deny patterns
+- [workspace.toml](../schemas/workspace-toml.md): the roots it walks
+- [Section](../terms/section.md): what gets queued
+- [Tables as symbols](../decisions/tables-as-symbols.md): why schemas are indexed this way
+- [Per-file vocabulary stamp](../decisions/per-file-vocabulary-stamp.md): why unchanged code is read again

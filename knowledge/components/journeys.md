@@ -65,3 +65,7 @@ The `entities` tool prints all steps of a matched process, with the first link o
 - [Hop](../terms/hop.md): from a role or system to a process
 - [Section](../terms/section.md): what documents a step
 - [Seed](../terms/seed.md): how linked code raises its file
+- [HTTP API](../interfaces/http-api.md): the processes route
+- [MCP tools](../interfaces/mcp-tools.md): steps in `entities`
+- [Walks](walks.md): process walks grade it
+- [Tables as symbols](../decisions/tables-as-symbols.md): how a step reaches a table

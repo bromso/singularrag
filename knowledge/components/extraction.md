@@ -62,3 +62,6 @@ Name what a file defines and what it mentions, with line numbers and a one-line 
 - [Symbol](../terms/symbol.md): what a definition tag becomes
 - [Section](../terms/section.md): a document symbol with a body
 - [Ref](../terms/ref.md): what any other tag becomes
+- [Index tables](../schemas/index-tables.md): where tags are stored
+- [Tables as symbols](../decisions/tables-as-symbols.md): why tables are tags
+- [Per-file vocabulary stamp](../decisions/per-file-vocabulary-stamp.md): when table mentions are read again

@@ -18,3 +18,5 @@ A seed is extra weight on a file in the personalisation vector of PageRank, abov
 - [Reason](reason.md): records which seeds applied
 - [Budget](budget.md): limits how much of the ranking is served
 - [Step](step.md): the source of `implements` links
+- [Ranking](../components/ranking.md): applies seeds
+- [Knowledge layer](../components/knowledge-layer.md): builds them from a query

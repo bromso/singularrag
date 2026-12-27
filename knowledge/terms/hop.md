@@ -22,3 +22,6 @@ A hop is one step of a traversal. From a symbol it follows refs: the first hop o
 - [Ref](ref.md): the edge a symbol hop follows
 - [Step](step.md): what links roles and systems to processes
 - [Section](section.md): what an entity hop reaches
+- [Journeys](../components/journeys.md): the processes a hop reaches
+- [Knowledge layer](../components/knowledge-layer.md): seeds by one hop
+- [Walks](../components/walks.md): a connection walk's bound

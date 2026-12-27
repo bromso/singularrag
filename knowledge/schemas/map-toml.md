@@ -87,3 +87,4 @@ People also edit it by hand. It is read by:
 - [MCP tools](../interfaces/mcp-tools.md): `annotate`
 - [workspace.toml](workspace-toml.md): the other file in `.singularrag/` that a person writes
 - [Seed](../terms/seed.md): what a pin or a note adds to the ranking
+- [Indexer](../components/indexer.md): reads the deny patterns

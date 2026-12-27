@@ -94,3 +94,7 @@ src/util/log.ts:  ← src/cli/login.ts
 - [CLI](cli.md): the commands `mcp`, `hook` and `init`
 - [map.toml](../schemas/map-toml.md): where `annotate` writes
 - [workspace.toml](../schemas/workspace-toml.md): which folders are served
+- [Knowledge layer](../components/knowledge-layer.md): what `entities` reads
+- [Journeys](../components/journeys.md): process steps
+- [Budget](../terms/budget.md): the limit of `repo_map`
+- [The person is the user](../decisions/the-person-is-the-user.md): why the tools are frozen

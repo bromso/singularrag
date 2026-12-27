@@ -18,3 +18,5 @@ A section is a symbol of kind `section`, `document` or `element` whose body text
 - [Symbol](symbol.md): the row a section is
 - [Step](step.md): extracted from a section that describes a process
 - [Seed](seed.md): how a matching section raises its file
+- [Extraction](../components/extraction.md): produces sections
+- [Knowledge layer](../components/knowledge-layer.md): extracts from them

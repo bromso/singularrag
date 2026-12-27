@@ -18,3 +18,4 @@ A step is one row in `steps`: a process entity, an ordinal, the text of the acti
 - [Section](section.md): where a step is documented
 - [Hop](hop.md): from a role or system to a process
 - [Seed](seed.md): how implemented-by code raises its file
+- [Journeys](../components/journeys.md): stores and reads steps

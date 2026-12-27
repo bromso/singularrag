@@ -24,3 +24,5 @@ A symbol is one row in `symbols`: a file, a `name`, a `kind`, `line_start`, `lin
 - [Section](section.md): a symbol whose body text is searchable
 - [Ref](ref.md): a mention of a symbol name
 - [Retrieval](retrieval.md): a record of which symbols a call served
+- [Extraction](../components/extraction.md): produces symbols
+- [Indexer](../components/indexer.md): writes them

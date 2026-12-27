@@ -22,3 +22,5 @@ A retrieval is one row in `retrievals` for a `repo_map`, `find_symbol`, `entitie
 - [Reason](reason.md): stored with every item
 - [Budget](budget.md): decides what a map serves
 - [Freshness](freshness.md): the index state a retrieval records
+- [Map](../components/map.md): records one
+- [HTTP API](../interfaces/http-api.md): lists them

@@ -88,3 +88,9 @@ Caches:
 - [Symbol](../terms/symbol.md): a row of `symbols`
 - [Ref](../terms/ref.md): a row of `refs`
 - [Retrieval](../terms/retrieval.md): a row of `retrievals`
+- [Knowledge layer](../components/knowledge-layer.md): writes the queue, entities and caches
+- [Journeys](../components/journeys.md): writes the steps
+- [Section](../terms/section.md): a `sections_fts` row
+- [Step](../terms/step.md): a row of `steps`
+- [Tables as symbols](../decisions/tables-as-symbols.md): the `table` and `column` kinds
+- [Per-file vocabulary stamp](../decisions/per-file-vocabulary-stamp.md): `files.vocab`

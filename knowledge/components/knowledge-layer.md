@@ -86,3 +86,7 @@ The engine gives a tick `KNOWLEDGE_TICK_BUDGET` (20 s). The actor re-ticks at on
 - [Section](../terms/section.md): what is queued
 - [Seed](../terms/seed.md): what a match gives the ranking
 - [Hop](../terms/hop.md): from a role or system to a process
+- [Indexer](indexer.md): queues the sections
+- [MCP tools](../interfaces/mcp-tools.md): `entities`
+- [workspace.toml](../schemas/workspace-toml.md): the models and their address
+- [Re-extract a corpus](../runbooks/re-extract-a-corpus.md): draining the queue

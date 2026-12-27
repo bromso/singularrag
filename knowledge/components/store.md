@@ -15,7 +15,7 @@ sources:
   - resource: crates/singularrag-core/src/knowledge.rs
     title: What is read from the caches
 ---
-The store is the file `.singularrag/index.db` of a workspace: the derived index, three caches of model answers and a small key-value table. There are no migrations. When the schema version in the file differs from the one in the binary, the tables other than the caches are dropped and created again. The next refresh refills the graph, the knowledge layer's ticks refill what it derives, and the retrieval history is lost.
+The store is the file `.singularrag/index.db` of a workspace: the derived index, three caches of model answers and a small key-value table. There are no migrations. When the schema version in the file differs from the one in the binary, the tables other than the caches are dropped and created again; the caches survive when `cache_version` matches. The next refresh refills the graph, the knowledge layer's ticks refill what it derives, and the retrieval history is lost.
 
 The caches exist so that this rebuild does not ask a model to read every section again.
 
@@ -59,3 +59,5 @@ Open the database, bring its schema to the version of the binary, hold the conne
 
 - [Index tables](../schemas/index-tables.md): the tables it creates
 - [Indexer](indexer.md): the writer that runs under the lock
+- [Knowledge layer](knowledge-layer.md): fills the caches
+- [Re-extract a corpus](../runbooks/re-extract-a-corpus.md): after a rebuild
