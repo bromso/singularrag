@@ -3,7 +3,8 @@ import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync, readFileSync, m
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lint, isoDate, splitFrontmatter, readConcept, repoPaths, resolveLink, generateIndexes, main, GENERATED_MARK, GENERATED_FILES, TYPES, DIRS, gitLastCommit, gitFirstCommit, gitHasChanges } from "./lint";
+import { pathToFileURL } from "node:url";
+import { lint, isoDate, splitFrontmatter, readConcept, repoPaths, resolveLink, generateIndexes, main, GENERATED_MARK, GENERATED_FILES, TYPES, DIRS, gitLastCommit, gitFirstCommit, gitHasChanges, gitIsTracked } from "./lint";
 
 const FIXTURE = join(import.meta.dir, "__fixtures__", "conformant");
 let root: string;
@@ -122,6 +123,47 @@ describe("structure", () => {
     const r = await run();
     expect(pairs(r)).toEqual([["E7", "components/engine.md"], ["E7", "terms/run.md"]]);
     expect(r.errors.find((e) => e.file === "components/engine.md")!.message).toContain("## Invariants");
+  });
+
+  test("a required section with nothing in it is E7", async () => {
+    edit("components/engine.md", (s) => s.replace("## Invariants\n\nIt returns.\n", "## Invariants\n\n  \n"));
+    edit("terms/run.md", (s) => s.replace(/## Related\n[\s\S]*$/, "## Related\n\n"));
+    const r = await run();
+    expect(pairs(r)).toEqual([["E7", "components/engine.md"], ["E7", "terms/run.md"]]);
+    expect(r.errors.map((e) => e.message).sort()).toEqual(["`## Invariants` section is empty", "`## Related` section is empty"]);
+  });
+
+  test("a fence or a subheading is content, and an extra empty heading is not required", async () => {
+    edit("components/engine.md", (s) => s.replace("## Invariants\n\nIt returns.\n", "## Invariants\n\n```\nx\n```\n"));
+    edit("runbooks/run-it.md", (s) => s.replace("## Steps\n\nCall `run()`.", "## Steps\n\n### First\n\nCall `run()`.") + "\n## Notes\n");
+    expect((await run()).errors).toEqual([]);
+  });
+
+  test("anything but Markdown in the bundle is E2, except its own tooling at the root", async () => {
+    for (const f of ["lint.ts", "lint.test.ts", "gen-cli.ts", "gen-cli.test.ts"]) writeFileSync(join(bundle, f), "");
+    for (const d of ["__fixtures__/x", "node_modules/y"]) {
+      mkdirSync(join(bundle, d), { recursive: true });
+      writeFileSync(join(bundle, d, "z.json"), "{}");
+    }
+    writeFileSync(join(bundle, ".DS_Store"), "");
+    expect((await run()).errors).toEqual([]);
+    mkdirSync(join(bundle, ".site"));
+    const strays = ["components/diagram.png", "components/engine.mdx", "terms/lint.ts", "meta.json", ".site/config.json"];
+    for (const f of strays) writeFileSync(join(bundle, f), "");
+    const r = await run();
+    expect(pairs(r)).toEqual(strays.map((f) => ["E2", f]).sort());
+    for (const e of r.errors) expect(e.message).toBe("only Markdown concepts live in the bundle");
+  });
+
+  test("a log.md below the root, or an index.md outside the root and the six directories, is E2", async () => {
+    mkdirSync(join(bundle, "terms", "sub"));
+    mkdirSync(join(bundle, "guides"));
+    const strays = ["terms/log.md", "terms/sub/index.md", "guides/index.md"];
+    for (const f of strays) writeFileSync(join(bundle, f), "# Stray\n");
+    const r = await run();
+    expect(pairs(r)).toEqual(strays.map((f) => ["E2", f]).sort());
+    expect(r.errors.find((e) => e.file === "terms/log.md")!.message).toBe("`log.md` belongs at the bundle root only");
+    expect(r.errors.find((e) => e.file === "guides/index.md")!.message).toBe("`index.md` belongs at the bundle root and in the six directories only");
   });
 
   test("fixtures_are_not_concepts", async () => {
@@ -374,6 +416,22 @@ describe("link forms and exact case", () => {
     const r = await run();
     expect(r.errors).toEqual([]);
     expect(warned(r).filter(([code, file]) => code === "W5" || file === "terms/run.md")).toEqual([]);
+  });
+
+  test("brackets in the link text do not hide the link", async () => {
+    edit("terms/run.md", (s) => s + "\n[a [b] c](../components/engine.md) [a [b [c]] \\] d](../components/engine.md#interface)\n");
+    expect((await run()).errors).toEqual([]);
+    expect(readConcept(bundle, "terms/run.md").concept!.links).toHaveLength(3);
+    edit("terms/run.md", (s) => s + "\n[a [b] c](missing.md) [![alt](gone.png)](gone.md)\n");
+    const r = await run();
+    expect(pairs(r)).toEqual(Array(3).fill(["E6", "terms/run.md"]));
+    const messages = r.errors.map((e) => e.message).join(" ");
+    for (const target of ["missing.md", "gone.png", "gone.md"]) expect(messages).toContain(`\`${target}\``);
+  });
+
+  test("a bracket that opens nothing makes no link", async () => {
+    edit("terms/run.md", (s) => s + "\nA range [0, 1) and\n\nf](gone.md) and \\[g](gone.md).\n");
+    expect((await run()).errors).toEqual([]);
   });
 
   test("angle brackets are unwrapped and percent encoding is decoded", async () => {
@@ -762,7 +820,7 @@ describe("staleness", () => {
     expect(pairs(await real("2026-11-05T12:00:00Z"))).toEqual([["E4", ENGINE], ["E9", ENGINE]]);
   });
 
-  test("a source path counts too, once, and an untracked or missing path is not E9", async () => {
+  test("a source path counts too, once, and an untracked or missing path is E5, not E9", async () => {
     const g = gitRepo(root);
     mkdirSync(join(root, "docs"));
     change("spec", "docs/spec.md");
@@ -771,7 +829,7 @@ describe("staleness", () => {
     expect(pairs(await real())).toEqual([["E9", ENGINE]]);
     change("untracked", "docs/uncommitted.md");
     edit(ENGINE, (s) => s.replaceAll("docs/spec.md", "docs/uncommitted.md"));
-    expect((await real("2026-11-05T12:00:00Z")).errors).toEqual([]);
+    expect(codes(await real("2026-11-05T12:00:00Z"))).toEqual(["E5", "E5"]);
     edit(ENGINE, (s) => s.replaceAll("docs/uncommitted.md", "docs/spec.md"));
     rmSync(join(root, "docs", "spec.md"));
     g.commit("2026-11-02T10:00:00Z");
@@ -842,10 +900,52 @@ describe("staleness", () => {
     expect(pairs(r)).toEqual([["E9", ENGINE]]);
   });
 
+  test("a path that exists but is not tracked by git is E5", async () => {
+    const g = gitRepo(root);
+    mkdirSync(join(root, "notes"));
+    change("untracked", "notes/a.md");
+    edit(ENGINE, (s) => s.replace("resource: src/engine.rs", "resource: notes/\nsources:\n  - { resource: notes/a.md#x }\n  - { resource: src }\n  - { resource: src/engine.rs }"));
+    const r = await real();
+    expect(pairs(r)).toEqual([["E5", ENGINE], ["E5", ENGINE]]);
+    expect(r.errors.map((e) => e.message)).toEqual([
+      "path `notes/` exists but is not tracked by git", "path `notes/a.md` exists but is not tracked by git",
+    ]);
+    g.git(["add", "notes"]); // staged is enough: the next commit carries it
+    expect((await real()).errors.filter((e) => e.code === "E5")).toEqual([]);
+  });
+
+  test("the tracked check is injectable", async () => {
+    const r = await run({ gitTracked: async (p: string) => p !== "src/engine.rs" });
+    expect([...new Set(codes(r))]).toEqual(["E5"]);
+    for (const e of r.errors) expect(e.message).toBe("path `src/engine.rs` exists but is not tracked by git");
+  });
+
+  test("a shallow clone is one W7 and no E9", async () => {
+    const g = gitRepo(root);
+    change("changed before the verification");
+    g.commit("2026-10-29T10:00:00Z");
+    writeFileSync(join(root, "other"), "");
+    g.commit("2026-11-02T10:00:00Z"); // the one commit a shallow clone has, so every path is dated by it
+    expect((await real()).errors).toEqual([]);
+    const shallow = mkdtempSync(join(tmpdir(), "okf-shallow-"));
+    try {
+      execFileSync("git", ["clone", "-q", "--depth", "1", pathToFileURL(root).href, shallow], { env: hermeticEnv(), stdio: "pipe" });
+      expect(await gitLastCommit(shallow, "src/engine.rs")).toStartWith("2026-11-02");
+      const r = await lint(join(shallow, "knowledge"), shallow, { now: new Date("2026-11-05T12:00:00Z") });
+      expect(r.errors).toEqual([]);
+      expect(r.warnings.filter((w) => w.code === "W7")).toEqual([
+        { code: "W7", file: ".", message: "shallow clone: staleness was not checked; fetch full history" },
+      ]);
+    } finally {
+      rmSync(shallow, { recursive: true, force: true });
+    }
+  });
+
   test("the git helpers answer null or false outside a repository", async () => {
     expect(await gitLastCommit(root, "src/engine.rs")).toBeNull();
     expect(await gitFirstCommit(root, "src/engine.rs")).toBeNull();
     expect(await gitHasChanges(root, "src/engine.rs")).toBe(false);
+    expect(await gitIsTracked(root, "src/engine.rs")).toBe(true); // no repository to be missing from
   });
 
   test("no git history is one W7 on the bundle, unless git is doubled", async () => {

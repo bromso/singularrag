@@ -46,7 +46,7 @@ The frontmatter:
 - `tags` is an optional list of strings. A tag that only one concept uses is a warning.
 - `generated` belongs to `interfaces/cli.md` alone.
 
-File names are kebab-case. Other concepts link to them, so a rename has to change every link. The body opens with one or two paragraphs that stand alone, and has no H1, because `title` is the H1. Links are inline and relative with the `.md` extension, as in `[Indexer](../components/indexer.md)`, and stay inside the bundle. Code is named in backticks in the body and pointed at by `resource` or `sources`, never linked.
+File names are kebab-case. Other concepts link to them, so a rename has to change every link. The body opens with one or two paragraphs that stand alone, and has no H1, because `title` is the H1. Links are inline and relative with the `.md` extension, as in `[Indexer](../components/indexer.md)`, and stay inside the bundle. The bundle holds Markdown only, apart from the lint, the generator and their tests at its root: no images, no `.mdx`, no presentation files. Code is named in backticks in the body and pointed at by `resource` or `sources`, never linked.
 
 The text is declarative and in the present tense: the rule, then the reason, then the cost.
 
@@ -75,17 +75,17 @@ What the errors ask for:
 | Code | Meaning |
 |---|---|
 | E1 | The frontmatter is missing or does not parse, a required key is absent or not a non-empty string, `status` is not one of the three, or `tags` is not a list of strings. |
-| E2 | The type is not one of the six or does not match the directory, the file is outside the six directories, or its name is not kebab-case. |
+| E2 | The type is not one of the six or does not match the directory, the file is outside the six directories, its name is not kebab-case, it is not Markdown, or it is a `log.md` or `index.md` where none belongs. |
 | E3 | `description` is longer than 160 characters or has a line break. |
 | E4 | A `stable` concept has no `verified` entry, an entry lacks `by` or an ISO date `at`, a date is more than a day ahead, or a hand-written concept carries `generated`. |
-| E5 | `resource` is missing where the type needs it, `sources` has the wrong form, or a path does not exist in the repository in that exact case. |
+| E5 | `resource` is missing where the type needs it, `sources` has the wrong form, a path does not exist in the repository in that exact case, or it exists but git does not track it (`git add` it, or CI will not have it). |
 | E6 | A link does not resolve in that exact case, or leaves the bundle. |
-| E7 | A required heading is missing, or the body has an H1. |
+| E7 | A required heading is missing or has nothing under it, or the body has an H1. |
 | E8 | An index differs from the generated one (run `--fix`), the root index lacks its one marker line, or a line of `log.md` has the wrong form or order. |
 | E9 | A `stable` concept is stale: a file it names changed after its verification. |
 | E10 | `interfaces/cli.md` differs from what the binary prints, or could not be generated. Only `--with-binary` checks it. |
 
-Warnings, W1 to W8, do not fail the lint.
+Warnings, W1 to W8, do not fail the lint. W7 matters all the same: without git history, or in a shallow clone, E9 is not checked at all. `git fetch --unshallow` brings the history in.
 
 ### Promote a draft to stable
 

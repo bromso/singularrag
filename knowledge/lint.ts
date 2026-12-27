@@ -25,6 +25,8 @@ export type LintOptions = {
   gitDirty?: (repoPath: string) => Promise<boolean>;
   /** `%cI` of the commit that added a repo-relative path; a `gitDate` double stands in for it too. */
   gitFirst?: (repoPath: string) => Promise<string | null>;
+  /** Whether git tracks a repo-relative path; a `gitDate` double alone makes every path tracked. */
+  gitTracked?: (repoPath: string) => Promise<boolean>;
   binary?: string;
   /** How long one `--help` run of the binary may take; the generator's default when unset. */
   binaryTimeoutMs?: number;
@@ -47,6 +49,8 @@ const NEEDS_RESOURCE = new Set(["Component", "Schema", "Interface", "Decision"])
 const STATUSES = new Set(["draft", "stable", "deprecated"]);
 const RESERVED = new Set(["index.md", "log.md"]);
 const IGNORED_DIRS = new Set(["__fixtures__", "node_modules"]);
+/** The bundle's own code, at its root: the only files in it that are not Markdown. */
+const TOOLING = new Set(["lint.ts", "lint.test.ts", "gen-cli.ts", "gen-cli.test.ts"]);
 export const DESCRIPTION_MAX = 160;
 const KEBAB_FILE = /^[a-z0-9]+(-[a-z0-9]+)*\.md$/;
 
@@ -61,6 +65,23 @@ export function conceptFiles(bundleDir: string): string[] {
     out.push(posixPath);
   }
   return out.sort();
+}
+
+/** Files the bundle does not hold: anything but Markdown, and reserved names where they mean nothing. */
+function checkFiles(bundleDir: string, errors: Finding[]) {
+  for (const p of [...new Bun.Glob("**/*").scanSync({ cwd: bundleDir, dot: true })].sort()) {
+    const file = p.split("\\").join("/");
+    if (file.split("/").some((s) => IGNORED_DIRS.has(s)) || TOOLING.has(file)) continue;
+    const name = posix.basename(file);
+    const dir = posix.dirname(file);
+    if (name === ".DS_Store") continue; // Finder writes one into any folder it opens
+    const f = (message: string) => errors.push({ code: "E2", file, message });
+    if (!name.endsWith(".md")) f("only Markdown concepts live in the bundle");
+    else if (name === "log.md" && dir !== ".") f("`log.md` belongs at the bundle root only");
+    else if (name === "index.md" && dir !== "." && !(DIRS as readonly string[]).includes(dir)) {
+      f("`index.md` belongs at the bundle root and in the six directories only");
+    }
+  }
 }
 
 export function splitFrontmatter(source: string): { fm: Record<string, unknown> | null; body: string; error?: string } {
@@ -99,8 +120,8 @@ function stripFences(body: string): string {
   return out.join("\n");
 }
 
-// An inline link: the target, bare or in angle brackets, then an optional title.
-const LINK_RE = /\[[^\]]*\]\(\s*(<[^<>\n]*>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/g;
+// What follows an inline link's text: the target, bare or in angle brackets, then an optional title.
+const TARGET_RE = /\(\s*(<[^<>\n]*>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/y;
 // Reference style, which the lint does not resolve: `[x][y]`, or a `[y]: target` line. Footnotes are neither.
 const REFERENCE_USE_RE = /\[(?!\^)[^\]\n]+\]\[(?!\^)[^\]\n]*\]/;
 const REFERENCE_DEF_RE = /^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?:<[^<>\n]*>|\S+)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$/m;
@@ -111,7 +132,23 @@ const stripCode = (prose: string) => prose.replace(CODE_SPAN_RE, "");
 
 /** The relative link targets in unfenced Markdown, without angle brackets or titles. */
 function linksIn(prose: string): string[] {
-  const targets = [...stripCode(prose).matchAll(LINK_RE)].map((m) => m[1].replace(/^<(.*)>$/, "$1"));
+  const targets: string[] = [];
+  // Per paragraph, count the open brackets: a text may hold brackets of its own, or an image.
+  for (const text of stripCode(prose).split(/\n[ \t]*\n/)) {
+    let open = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === "\\") i++;
+      else if (text[i] === "[") open++;
+      else if (text[i] === "]" && open > 0) {
+        open--;
+        TARGET_RE.lastIndex = i + 1;
+        const m = TARGET_RE.exec(text);
+        if (!m) continue;
+        targets.push(m[1].replace(/^<(.*)>$/, "$1"));
+        i = TARGET_RE.lastIndex - 1;
+      }
+    }
+  }
   return targets.filter((t) => !/^[a-z]+:/i.test(t)); // URLs are not concept links
 }
 
@@ -143,6 +180,15 @@ const isStamp = (v: unknown) =>
   typeof v === "object" && v !== null && !Array.isArray(v) && isText((v as any).by) && isoDate((v as any).at) !== null;
 
 const isGenerated = (c: Concept) => GENERATED_FILES.includes(c.file) && isStamp(c.fm.generated);
+
+/** A section as written, from its heading to the next `## `; `from` picks the text, fences kept or blanked. */
+function section(c: Concept, heading: string, from: "body" | "prose" = "body"): string {
+  const lines = c.prose.split("\n"); // line for line with the body, so a heading inside a fence ends nothing
+  const start = lines.findIndex((l) => l.trimEnd() === heading);
+  if (start < 0) return "";
+  const end = lines.findIndex((l, i) => i > start && l.startsWith("## "));
+  return c[from].split("\n").slice(start + 1, end < 0 ? undefined : end).join("\n");
+}
 
 function checkStructure(c: Concept, now: Date, errors: Finding[]) {
   const f = (code: string, message: string) => errors.push({ code, file: c.file, message });
@@ -189,7 +235,10 @@ function checkStructure(c: Concept, now: Date, errors: Finding[]) {
   if (tags !== undefined && !(Array.isArray(tags) && tags.every((t) => typeof t === "string"))) f("E1", "tags must be a list of strings");
   // A concept whose type and directory disagree is already E2; which of the two is wrong decides the headings.
   const required = DIR_OF_TYPE[type] === c.dir ? TYPE_HEADINGS[type] : [];
-  for (const h of required) if (!c.headings.includes(h)) f("E7", `missing heading \`${h}\``);
+  for (const h of required) {
+    if (!c.headings.includes(h)) f("E7", `missing heading \`${h}\``);
+    else if (section(c, h).trim() === "") f("E7", `\`${h}\` section is empty`);
+  }
   if (c.prose.split("\n").some((l) => /^# /.test(l))) f("E7", "no H1 in the body; `title` is the H1");
 }
 
@@ -240,7 +289,13 @@ function inRepository(repoRoot: string, p: string): boolean {
   return p !== "" && !posix.isAbsolute(p) && n !== ".." && !n.startsWith("../") && existsExact(repoRoot, p);
 }
 
-function checkPaths(c: Concept, repoRoot: string, bundleDir: string, errors: Finding[]) {
+async function checkPaths(
+  c: Concept,
+  repoRoot: string,
+  bundleDir: string,
+  gitTracked: NonNullable<LintOptions["gitTracked"]>,
+  errors: Finding[],
+) {
   const f = (code: string, message: string) => errors.push({ code, file: c.file, message });
   const sources = c.fm.sources;
   if (sources !== undefined && (!Array.isArray(sources) || !sources.every(isSource))) {
@@ -248,6 +303,7 @@ function checkPaths(c: Concept, repoRoot: string, bundleDir: string, errors: Fin
   }
   for (const p of repoPaths(c)) {
     if (!inRepository(repoRoot, p)) f("E5", `path \`${p}\` does not exist in the repository`);
+    else if (!(await gitTracked(p))) f("E5", `path \`${p}\` exists but is not tracked by git`);
   }
   for (const t of c.links) {
     const r = resolveLink(c.file, t);
@@ -295,6 +351,12 @@ export async function gitFirstCommit(repoRoot: string, repoPath: string): Promis
 export async function gitHasChanges(repoRoot: string, repoPath: string): Promise<boolean> {
   const out = git(repoRoot, ["status", "--porcelain", "--", repoPath]);
   return out?.split("\n").some((l) => l !== "" && !l.startsWith("??")) ?? false;
+}
+
+/** Whether git tracks a file, or any file under a directory. Without a repository nothing can be missing from it. */
+export async function gitIsTracked(repoRoot: string, repoPath: string): Promise<boolean> {
+  if (git(repoRoot, ["ls-files", "--error-unmatch", "--", repoPath]) !== null) return true;
+  return git(repoRoot, ["rev-parse", "--is-inside-work-tree"]) === null;
 }
 
 /** The calendar date in this machine's time zone, as `%cI` would write it for a commit made now. */
@@ -345,15 +407,6 @@ async function checkStale(
   }
 }
 
-/** The `## Related` section: from its heading to the next one. */
-function related(prose: string): string {
-  const lines = prose.split("\n");
-  const start = lines.findIndex((l) => l.trimEnd() === "## Related");
-  if (start < 0) return "";
-  const end = lines.findIndex((l, i) => i > start && l.startsWith("## "));
-  return lines.slice(start + 1, end < 0 ? undefined : end).join("\n");
-}
-
 async function checkWarnings(
   concepts: Concept[],
   now: Date,
@@ -389,7 +442,7 @@ async function checkWarnings(
       const r = resolveLink(c.file, l);
       return r !== null && r !== c.file && files.has(r);
     };
-    if (c.fm.type === "Component" && !linksIn(related(c.prose)).some(toConcept)) {
+    if (c.fm.type === "Component" && !linksIn(section(c, "## Related", "prose")).some(toConcept)) {
       w("W5", "a Component should link its schemas, interfaces, decisions and terms under ## Related");
     }
   }
@@ -534,13 +587,18 @@ export async function lint(bundleDir: string, repoRoot: string, opts: LintOption
       checkStructure(concept, now, errors);
     }
   }
-  for (const c of concepts) checkPaths(c, repoRoot, bundleDir, errors);
+  checkFiles(bundleDir, errors);
+  const gitTracked = opts.gitTracked ?? (opts.gitDate ? async () => true : (p: string) => gitIsTracked(repoRoot, p));
+  for (const c of concepts) await checkPaths(c, repoRoot, bundleDir, gitTracked, errors);
   const gitDate = opts.gitDate ?? ((p: string) => gitLastCommit(repoRoot, p));
   const gitDirty = opts.gitDirty ?? ((p: string) => gitHasChanges(repoRoot, p));
   const gitFirst = opts.gitFirst ?? opts.gitDate ?? ((p: string) => gitFirstCommit(repoRoot, p));
   // Without history nothing can be stale, which must not read as fresh. A doubled `gitDate` needs no repository.
   if (!opts.gitDate && git(repoRoot, ["rev-parse", "--verify", "-q", "HEAD"]) === null) {
     warnings.push({ code: "W7", file: ".", message: "no git history: staleness was not checked" });
+  } else if (!opts.gitDate && git(repoRoot, ["rev-parse", "--is-shallow-repository"])?.trim() === "true") {
+    // The oldest commit a shallow clone has seems to add every path, so its date would make false E9s.
+    warnings.push({ code: "W7", file: ".", message: "shallow clone: staleness was not checked; fetch full history" });
   } else {
     for (const c of concepts) await checkStale(c, repoRoot, now, gitDate, gitDirty, errors);
   }
