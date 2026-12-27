@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -70,6 +70,47 @@ describe("generateCli", () => {
     expect(md).not.toContain("\r");
     expect(md).not.toMatch(/[ \t]$/m);
     expect(md).toContain("````\nsee\n```\n# not a heading\n````");
+  });
+
+  test("the binary's file name does not reach the text", async () => {
+    const usage = `echo "Usage: $(basename "$0") [OPTIONS]"`;
+    const body = `echo 'Commands:'; echo '  x  X'; ${usage}`;
+    const first = await generateCli(script(body), AT);
+    expect(first).toContain("Usage: singularrag [OPTIONS]");
+    const other = join(root, "another-name");
+    cpSync(join(root, "bin"), other);
+    expect(await generateCli(other, AT)).toBe(first);
+  });
+
+  test("every run of the binary is named singularrag and has ten seconds", async () => {
+    const spawn = spyOn(Bun, "spawnSync");
+    try {
+      await generateCli(FAKE, AT);
+      expect(spawn.mock.calls.length).toBe(3);
+      for (const [, options] of spawn.mock.calls as any[]) expect(options).toMatchObject({ argv0: "singularrag", timeout: 10_000 });
+    } finally {
+      spawn.mockRestore();
+    }
+  });
+
+  test("a binary that hangs is a one-line error and E10", async () => {
+    const bin = script("exec sleep 30");
+    const started = Date.now();
+    const error = await generateCli(bin, AT, 200).then(() => null, (e: Error) => e.message);
+    expect(error).toBe(`${bin} --help timed out after 0.2 s`);
+    const r = await lint(bundle, root, { gitDate: async () => null, binary: bin, binaryTimeoutMs: 200 });
+    expect(r.errors.find((e) => e.code === "E10")!.message).toContain("timed out");
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  test("a summary is plain text outside its fence: no tags, links or emphasis", async () => {
+    const summary = "Read <PATH> from a [link](x.md), *all* of repo_map and `init`";
+    const bin = script(`[ "$1" = --help ] && printf 'Commands:\\n  x  %s\\n' '${summary}' || echo fine`);
+    const md = await generateCli(bin, AT);
+    expect(md).toContain("\nRead \\<PATH\\> from a \\[link\\]\\(x.md), \\*all\\* of repo\\_map and \\`init\\`\n");
+    write(md);
+    const r = await lint(bundle, root, { gitDate: async () => null });
+    expect(r.errors.filter((e) => e.message.includes("`x.md`"))).toEqual([]);
   });
 
   test.each([

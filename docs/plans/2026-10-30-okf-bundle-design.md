@@ -92,7 +92,9 @@ No H1 in the body; `title` is the H1. `## Related` lists links to the concept's 
 
 **`log.md`.** Hand-written, newest first, `- YYYY-MM-DD <what changed, which concepts>`, in the PR that makes the change. Bundle changes only; code history is git.
 
-**Generated content.** Two things: every `index.md`, and `interfaces/cli.md`, which `gen-cli.ts` builds from `singularrag --help` and each subcommand's `--help`, stamped `generated: {by: process:okf-gen-cli, at}`. Everything else is hand-written. The verification date of a generated concept is its `generated.at`.
+*Amended 2026-12-27 (Task 5).* A generated concept is checked against the binary, not by date; only `interfaces/cli.md` may be generated.
+
+**Generated content.** Two things: every `index.md`, and `interfaces/cli.md`, which `gen-cli.ts` builds from `singularrag --help` and each subcommand's `--help`, stamped `generated: {by: process:okf-gen-cli, at}`. Everything else is hand-written. A generated concept carries no `verified` and is never stale by date: `--with-binary` compares it with what the binary would generate now, ignoring `generated.at`. `interfaces/cli.md` is the only concept that may carry `generated`, so no hand-written text escapes a person's verification.
 
 **Tone.** Declarative present tense. State the rule, then the reason, then the cost. No session history, no "we decided"; a Decision has a `## Context` for that.
 
@@ -114,21 +116,24 @@ No H1 in the body; `title` is the H1. `## Related` lists links to the concept's 
 
 *Amended 2026-10-30 (plan).* Bun 1.4 parses YAML natively; the lint has no package.json.
 
+*Amended 2026-12-27 (Task 5).* E10 and W6 to W8 added; the errors and the staleness rule restated as the lint applies them.
+
 **Command.** `bun knowledge/lint.ts` reads every `.md` under `knowledge/`, exits 1 on any error, prints warnings without failing. `--fix` rewrites every `index.md` from frontmatter. `--check` is `--fix` without writing and fails when a regenerated index would differ. `--with-binary <path>` additionally regenerates `interfaces/cli.md` in memory and fails if the committed file differs. No dependencies: frontmatter is parsed with `Bun.YAML` (Bun 1.4). Tests: `bun test knowledge/` over `knowledge/__fixtures__/`: one conformant bundle, one bundle per error class below, each test asserting the error code and the file it names.
 
 **Errors** (conformance failures; CI red):
 
 1. A non-reserved `.md` without a parseable frontmatter block, or missing `type`, `title`, `description` or `status`.
-2. `type` outside the six, or not matching its directory; a concept file outside the six directories.
+2. `type` outside the six, or not matching its directory; a concept file outside the six directories; a file name that is not kebab-case.
 3. `description` over 160 characters or containing a newline.
-4. A `stable` concept without `verified`; a `verified` entry without `by` or `at`; `at` not a date.
-5. A Component, Schema, Interface or Decision without `resource`; any `resource` or repository-path `sources` entry that does not exist in the checkout.
-6. A relative link whose target does not exist.
+4. A `stable` concept without `verified` (`interfaces/cli.md` with a well-formed `generated` excepted); a `verified` entry without `by` or `at`; `at` not a date; an `at` more than a day in the future; `generated` on any concept but `interfaces/cli.md`, or without `by` and `at`.
+5. A Component, Schema, Interface or Decision without `resource`; any `resource` or repository-path `sources` entry that does not exist in the checkout. Paths match in exact case, so that a case-insensitive disk does not pass what CI fails.
+6. A relative link whose target does not exist, in exact case.
 7. A required heading for the type missing.
 8. An `index.md` that differs from the generated one; a `log.md` line not matching `- YYYY-MM-DD `.
-9. **Stale:** a `stable` concept whose `resource` or any repository-path source has a git commit date (`git log -1 --format=%cI -- <path>`) after its latest `verified.at`. The two ways out are a fresh `verified` entry after re-reading the concept, or `status: draft`. `draft` and `deprecated` are exempt. CI checks out with full history.
+9. **Stale:** a `stable` concept whose `resource` or any repository-path source changed after its verification. A date-only `verified.at` is fresh when it is on or after the committer-local date of the last commit to the path (`git log -1 --format=%cI -- <path>`); a full instant is compared as an instant. Uncommitted changes count as changed today. The two ways out are a fresh `verified` entry after re-reading the concept, or `status: draft`. `draft`, `deprecated` and generated concepts are exempt. CI checks out with full history. The gate assumes merge commits: squash and rebase merges re-date commits. A branch change merged after a later verification reads as fresh.
+10. Under `--with-binary`: `interfaces/cli.md` is missing or differs from what the binary generates (`generated.at` aside), or cannot be generated, a run over ten seconds included.
 
-**Warnings:** a tag used by one concept; a concept no other concept links to (root index excluded); a `draft` older than 90 days by its newest `verified` or, absent that, its first git commit; a body over 400 lines; a Component whose `## Related` is empty.
+**Warnings:** a tag used by one concept; a concept no other concept links to (root index excluded); a `draft` older than 90 days by its newest `verified` or, absent that, its first git commit; a body over 400 lines; a Component whose `## Related` is empty; a reference-style link, which is not checked (W6); no git history, so staleness was not checked (W7); `interfaces/cli.md` linted without `--with-binary`, so not compared (W8).
 
 **CI.** A `knowledge` job in the existing GitHub Actions workflow: checkout with `fetch-depth: 0`, `bun test knowledge/`, `bun knowledge/lint.ts --check`. The Rust job gains one step after its build: `bun knowledge/lint.ts --check --with-binary target/debug/singularrag`.
 

@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync, readFileSync, m
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lint, isoDate, splitFrontmatter, readConcept, repoPaths, resolveLink, generateIndexes, main, GENERATED_MARK, TYPES, DIRS, gitLastCommit, gitFirstCommit, gitHasChanges } from "./lint";
+import { lint, isoDate, splitFrontmatter, readConcept, repoPaths, resolveLink, generateIndexes, main, GENERATED_MARK, GENERATED_FILES, TYPES, DIRS, gitLastCommit, gitFirstCommit, gitHasChanges } from "./lint";
 
 const FIXTURE = join(import.meta.dir, "__fixtures__", "conformant");
 let root: string;
@@ -25,6 +25,15 @@ const edit = (rel: string, f: (s: string) => string) => {
   const p = join(bundle, rel);
   writeFileSync(p, f(readFileSync(p, "utf8")));
 };
+
+const CLI = "interfaces/cli.md";
+/** Adds a stable generated concept at the one path that may hold one, and lists it in its index. */
+async function generated(at: string) {
+  const source = readFileSync(join(bundle, "interfaces", "engine-run.md"), "utf8");
+  const stamp = `status: stable\ngenerated: { by: process:test, at: ${at} }`;
+  writeFileSync(join(bundle, CLI), source.replace("status: draft", stamp).replace("title: Engine run", "title: CLI"));
+  writeFileSync(join(bundle, "interfaces", "index.md"), (await run()).indexes.get("interfaces/index.md")!);
+}
 
 describe("structure", () => {
   test("the conformant fixture has no errors", async () => {
@@ -78,8 +87,33 @@ describe("structure", () => {
   });
 
   test("a generated stable concept needs no verified", async () => {
-    edit("terms/run.md", (s) => s.replace("status: draft", "status: stable\ngenerated: { by: process:test, at: 2026-10-30T00:00:00Z }"));
+    await generated("2026-10-30T00:00:00Z");
     expect((await run()).errors).toEqual([]);
+  });
+
+  test("only the listed files may carry generated, and only they need no verified", async () => {
+    expect(GENERATED_FILES).toEqual(["interfaces/cli.md"]);
+    const stamp = "generated: { by: process:test, at: 2026-10-30T00:00:00Z }";
+    edit("terms/run.md", (s) => s.replace("status: draft", `status: draft\n${stamp}`));
+    edit("components/engine.md", (s) => s.replace("status: stable", `status: stable\n${stamp}`));
+    edit("runbooks/run-it.md", (s) => s.replace("status: draft", `status: stable\n${stamp}`));
+    const r = await run();
+    expect(pairs(r)).toEqual([
+      ["E4", "components/engine.md"], ["E4", "runbooks/run-it.md"], ["E4", "runbooks/run-it.md"], ["E4", "terms/run.md"],
+    ]);
+    expect(r.errors.map((e) => e.message)).toContain(
+      "only interfaces/cli.md may carry `generated`; hand-written concepts are verified by a person",
+    );
+    expect(r.errors.map((e) => e.message)).toContain("a stable concept needs at least one verified entry");
+  });
+
+  test("a generated file linted without the binary is W8, never silently exempt", async () => {
+    expect(warned(await run()).filter(([code]) => code === "W8")).toEqual([]);
+    await generated("2026-10-30T00:00:00Z");
+    const r = await run();
+    expect(warned(r).filter(([code]) => code === "W8")).toEqual([["W8", "interfaces/cli.md"]]);
+    expect(r.warnings.find((w) => w.code === "W8")!.message).toBe("not compared with the binary; run with --with-binary <path>");
+    expect(warned(await run({ binary: "/nonexistent" })).filter(([code]) => code === "W8")).toEqual([]);
   });
 
   test("a missing required heading is E7 and an H1 in the body is E7", async () => {
@@ -187,9 +221,13 @@ describe("values", () => {
   });
 
   test("only a well-formed generated exempts from verified", async () => {
-    edit("terms/run.md", (s) => s.replace("status: draft", "status: stable\ngenerated: true"));
-    edit("runbooks/run-it.md", (s) => s.replace("status: draft", "status: stable\ngenerated: { by: process:test, at: soon }"));
-    expect(pairs(await run())).toEqual([["E4", "runbooks/run-it.md"], ["E4", "terms/run.md"]]);
+    for (const stamp of ["true", "{ by: process:test, at: soon }"]) {
+      await generated("2026-10-30T00:00:00Z");
+      edit(CLI, (s) => s.replace(/^generated: .*$/m, `generated: ${stamp}`));
+      const r = await run();
+      expect(pairs(r)).toEqual([["E4", CLI]]);
+      expect(r.errors[0].message).toBe("`generated` needs `by` and an ISO date `at`");
+    }
   });
 });
 
@@ -696,9 +734,10 @@ describe("staleness", () => {
 
   test("a generated concept is never stale: --with-binary is its truth", async () => {
     const g = gitRepo(root);
+    await generated("2026-10-01T00:00:00Z");
+    edit(ENGINE, (s) => s.replace(/status: \w+/, "status: draft"));
     change("changed");
     g.commit("2026-11-01T10:00:00Z");
-    edit(ENGINE, (s) => s.replace("status: stable", "status: stable\ngenerated: { by: process:test, at: 2026-10-01T00:00:00Z }"));
     expect((await real("2026-11-05T12:00:00Z")).errors).toEqual([]);
     change("uncommitted");
     expect((await real("2026-11-05T12:00:00Z")).errors).toEqual([]);
@@ -706,11 +745,21 @@ describe("staleness", () => {
 
   test("a malformed generated is E4, and exempts from nothing", async () => {
     const g = gitRepo(root);
+    await generated("2026-10-30T00:00:00Z");
+    edit(CLI, (s) => s.replace(/^generated: .*$/m, "generated: { by: process:test, at: soon }\nverified:\n  - { by: human:jonas, at: 2026-10-30 }"));
+    edit(ENGINE, (s) => s.replace(/status: \w+/, "status: draft"));
     change("changed");
     g.commit("2026-11-01T10:00:00Z");
-    edit(ENGINE, (s) => s.replace("status: stable", "status: stable\ngenerated: { by: process:test, at: soon }"));
     const r = await real("2026-11-05T12:00:00Z");
-    expect(pairs(r)).toEqual([["E4", ENGINE], ["E9", ENGINE]]);
+    expect(pairs(r)).toEqual([["E4", CLI], ["E9", CLI]]);
+  });
+
+  test("a stamp on another concept does not exempt it from staleness", async () => {
+    const g = gitRepo(root);
+    change("changed");
+    g.commit("2026-11-01T10:00:00Z");
+    edit(ENGINE, (s) => s.replace("status: stable", "status: stable\ngenerated: { by: process:test, at: 2026-11-01T11:00:00Z }"));
+    expect(pairs(await real("2026-11-05T12:00:00Z"))).toEqual([["E4", ENGINE], ["E9", ENGINE]]);
   });
 
   test("a source path counts too, once, and an untracked or missing path is not E9", async () => {
@@ -837,16 +886,16 @@ describe("future dates", () => {
   test("a verification more than a day ahead of now is E4", async () => {
     edit("terms/run.md", (s) => s.replace("status: draft", stamped("2026-11-01")));
     edit("runbooks/run-it.md", (s) => s.replace("status: draft", stamped("2026-10-31T12:00:01Z")));
-    edit("components/engine.md", (s) => s.replace("status: stable", "status: stable\ngenerated: { by: process:test, at: 2026-11-01T00:00:00Z }"));
+    await generated("2026-11-01T00:00:00Z");
     const r = await run({ now });
-    expect(pairs(r)).toEqual([["E4", "components/engine.md"], ["E4", "runbooks/run-it.md"], ["E4", "terms/run.md"]]);
+    expect(pairs(r)).toEqual([["E4", CLI], ["E4", "runbooks/run-it.md"], ["E4", "terms/run.md"]]);
     for (const e of r.errors) expect(e.message).toContain("is in the future");
   });
 
   test("up to a day ahead passes, for time zones", async () => {
     edit("terms/run.md", (s) => s.replace("status: draft", stamped("2026-10-31")));
     edit("runbooks/run-it.md", (s) => s.replace("status: draft", stamped("2026-10-31T12:00:00Z")));
-    edit("components/engine.md", (s) => s.replace("status: stable", "status: stable\ngenerated: { by: process:test, at: 2026-10-31T00:00:00Z }"));
+    await generated("2026-10-31T00:00:00Z");
     expect((await run({ now })).errors).toEqual([]);
   });
 });

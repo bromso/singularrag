@@ -26,6 +26,8 @@ export type LintOptions = {
   /** `%cI` of the commit that added a repo-relative path; a `gitDate` double stands in for it too. */
   gitFirst?: (repoPath: string) => Promise<string | null>;
   binary?: string;
+  /** How long one `--help` run of the binary may take; the generator's default when unset. */
+  binaryTimeoutMs?: number;
 };
 
 export const TYPES = ["Component", "Schema", "Interface", "Runbook", "Decision", "Term"] as const;
@@ -39,6 +41,8 @@ export const TYPE_HEADINGS: Record<string, string[]> = {
   Decision: ["## Decision", "## Context", "## Alternatives set aside", "## Consequences", "## Related"],
   Term: ["## Related"],
 };
+/** The only files that may carry `generated`: each is compared with what generates it, not with a date. */
+export const GENERATED_FILES = ["interfaces/cli.md"];
 const NEEDS_RESOURCE = new Set(["Component", "Schema", "Interface", "Decision"]);
 const STATUSES = new Set(["draft", "stable", "deprecated"]);
 const RESERVED = new Set(["index.md", "log.md"]);
@@ -138,6 +142,8 @@ const fitsOneLine = (description: string) => !description.includes("\n") && desc
 const isStamp = (v: unknown) =>
   typeof v === "object" && v !== null && !Array.isArray(v) && isText((v as any).by) && isoDate((v as any).at) !== null;
 
+const isGenerated = (c: Concept) => GENERATED_FILES.includes(c.file) && isStamp(c.fm.generated);
+
 function checkStructure(c: Concept, now: Date, errors: Finding[]) {
   const f = (code: string, message: string) => errors.push({ code, file: c.file, message });
   for (const k of ["type", "title", "description", "status"]) {
@@ -158,10 +164,16 @@ function checkStructure(c: Concept, now: Date, errors: Finding[]) {
   const status = text("status");
   if (status && !STATUSES.has(status)) f("E1", `status \`${status}\` is not draft, stable or deprecated`);
   const verified = c.fm.verified;
+  const mayBeGenerated = GENERATED_FILES.includes(c.file);
+  const badStamp = mayBeGenerated && c.fm.generated !== undefined && !isStamp(c.fm.generated);
+  if (c.fm.generated !== undefined && !mayBeGenerated) {
+    f("E4", `only ${GENERATED_FILES.join(", ")} may carry \`generated\`; hand-written concepts are verified by a person`);
+  }
+  if (badStamp) f("E4", "`generated` needs `by` and an ISO date `at`");
   if (verified !== undefined && !Array.isArray(verified)) f("E4", "`verified` must be a list");
-  else if (c.fm.generated !== undefined && !isStamp(c.fm.generated)) f("E4", "`generated` needs `by` and an ISO date `at`");
   else {
-    if (status === "stable" && !isStamp(c.fm.generated) && !verified?.length) f("E4", "a stable concept needs at least one verified entry");
+    // A malformed stamp is one finding, not also a missing verification.
+    if (status === "stable" && !isGenerated(c) && !badStamp && !verified?.length) f("E4", "a stable concept needs at least one verified entry");
     for (const v of verified ?? []) if (!isStamp(v)) f("E4", "each verified entry needs `by` and an ISO date `at`");
   }
   // A future date would keep the concept fresh whatever changes. The day of slack covers time zones.
@@ -308,7 +320,7 @@ async function checkStale(
   errors: Finding[],
 ) {
   // A generated concept's truth is the `--with-binary` comparison, not a date.
-  if (c.fm.status !== "stable" || isStamp(c.fm.generated)) return;
+  if (c.fm.status !== "stable" || isGenerated(c)) return;
   const dates = verifications(c);
   if (!dates.length) return; // E4 already reported
   const newest = dates.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
@@ -484,14 +496,19 @@ function checkLog(bundleDir: string, errors: Finding[]) {
 const stripAt = (s: string) => s.replace(/^(generated: \{.*\bat: )[^,}\s]+/m, "$1<at>");
 
 /** With a binary, `interfaces/cli.md` must be what `gen-cli.ts` would write for it now. */
-async function checkCli(bundleDir: string, binary: string | undefined, now: Date, errors: Finding[]) {
-  if (binary === undefined) return;
+async function checkCli(bundleDir: string, opts: LintOptions, now: Date, errors: Finding[], warnings: Finding[]) {
   const file = "interfaces/cli.md";
+  const { binary } = opts;
+  if (binary === undefined) {
+    // The exemption from dates is never silent.
+    if (existsSync(join(bundleDir, file))) warnings.push({ code: "W8", file, message: "not compared with the binary; run with --with-binary <path>" });
+    return;
+  }
   const f = (message: string) => errors.push({ code: "E10", file, message });
   const todo = "run `bun knowledge/gen-cli.ts <binary>`";
   let fresh: string;
   try {
-    fresh = await generateCli(binary, now);
+    fresh = await generateCli(binary, now, opts.binaryTimeoutMs);
   } catch (e) {
     return f(`cannot regenerate the CLI reference: ${(e as Error).message}`);
   }
@@ -534,7 +551,7 @@ export async function lint(bundleDir: string, repoRoot: string, opts: LintOption
   for (const dir of unlisted) indexes.delete(`${dir}/index.md`);
   checkIndexes(bundleDir, indexes, errors);
   checkLog(bundleDir, errors);
-  await checkCli(bundleDir, opts.binary, now, errors);
+  await checkCli(bundleDir, opts, now, errors, warnings);
   return { errors, warnings, indexes, concepts };
 }
 

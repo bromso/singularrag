@@ -27,19 +27,28 @@ export function parseCommands(help: string): { name: string; summary: string }[]
 /** The same text on every machine: a fixed environment, and none of the caller's variables. */
 const helpEnv = () => ({ PATH: process.env.PATH ?? "", COLUMNS: "100", NO_COLOR: "1", TERM: "dumb" });
 
+const NAME = "singularrag";
+const TIMEOUT_MS = 10_000;
+
 /** The output of `binary <args>`, with LF line endings and no trailing whitespace; throws a one-line error. */
-function help(binary: string, args: string[]): string {
+function help(binary: string, args: string[], timeout: number): string {
   const command = [binary, ...args].join(" ");
   const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
   let r;
   try {
-    r = Bun.spawnSync([binary, ...args], { env: helpEnv(), stdout: "pipe", stderr: "pipe" });
+    r = Bun.spawnSync([binary, ...args], { argv0: NAME, env: helpEnv(), timeout, stdout: "pipe", stderr: "pipe" });
   } catch (e) {
     throw new Error(`cannot run ${command}: ${oneLine((e as Error).message)}`);
   }
+  if (r.exitedDueToTimeout) throw new Error(`${command} timed out after ${timeout / 1000} s`);
   if (r.exitCode !== 0) throw new Error(`${command} exited ${r.exitCode ?? r.signalCode}: ${oneLine(r.stderr.toString())}`);
-  return r.stdout.toString().replaceAll("\r\n", "\n").replace(/[ \t]+$/gm, "").trimEnd();
+  const text = r.stdout.toString().replaceAll("\r\n", "\n").replace(/[ \t]+$/gm, "").trimEnd();
+  // `argv0` names a native binary; a script sees its own path whatever `argv0` says.
+  return text.replace(/^([ \t]*Usage: )\S+/gm, `$1${NAME}`);
 }
+
+/** `text` as Markdown that renders as itself: no tags, emphasis, code spans or links. */
+const plain = (text: string) => text.replace(/[\\<>*_[\]`]/g, "\\$&").replaceAll("\\](", "\\]\\(");
 
 /** `text` in a code block whose fence no backtick run inside it can close. */
 function fence(text: string): string {
@@ -48,14 +57,14 @@ function fence(text: string): string {
   return `${marks}\n${text}\n${marks}`;
 }
 
-export async function generateCli(binary: string, at: Date): Promise<string> {
+export async function generateCli(binary: string, at: Date, timeoutMs = TIMEOUT_MS): Promise<string> {
   // Resolved, so a bare name is a file here and never a search of PATH.
   const path = resolve(binary);
   if (!existsSync(path)) throw new Error(`binary not found: ${path}`);
-  const top = help(path, ["--help"]);
+  const top = help(path, ["--help"], timeoutMs);
   const commands = parseCommands(top);
   if (!commands.length) throw new Error(`${path} --help has no \`Commands:\` block`);
-  const sections = commands.map((c) => `### \`singularrag ${c.name}\`\n\n${c.summary}\n\n${fence(help(path, [c.name, "--help"]))}\n`);
+  const sections = commands.map((c) => `### \`singularrag ${c.name}\`\n\n${plain(c.summary)}\n\n${fence(help(path, [c.name, "--help"], timeoutMs))}\n`);
   return [
     "---",
     "type: Interface",
