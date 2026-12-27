@@ -694,16 +694,23 @@ describe("staleness", () => {
     expect((await real("2026-11-05T12:00:00Z")).errors).toEqual([]);
   });
 
-  test("a generated concept is verified by generated.at", async () => {
+  test("a generated concept is never stale: --with-binary is its truth", async () => {
     const g = gitRepo(root);
     change("changed");
     g.commit("2026-11-01T10:00:00Z");
-    edit(ENGINE, (s) => s.replace("status: stable", "status: stable\ngenerated: { by: process:test, at: 2026-11-01T11:00:00Z }"));
+    edit(ENGINE, (s) => s.replace("status: stable", "status: stable\ngenerated: { by: process:test, at: 2026-10-01T00:00:00Z }"));
     expect((await real("2026-11-05T12:00:00Z")).errors).toEqual([]);
-    edit(ENGINE, (s) => s.replace("at: 2026-11-01T11:00:00Z", "at: 2026-10-31T11:00:00Z").replace("at: 2026-10-30 }", "at: 2026-12-01 }"));
-    const r = await real("2026-12-05T12:00:00Z");
-    expect(pairs(r)).toEqual([["E9", ENGINE]]);
-    expect(r.errors[0].message).toContain("regenerate");
+    change("uncommitted");
+    expect((await real("2026-11-05T12:00:00Z")).errors).toEqual([]);
+  });
+
+  test("a malformed generated is E4, and exempts from nothing", async () => {
+    const g = gitRepo(root);
+    change("changed");
+    g.commit("2026-11-01T10:00:00Z");
+    edit(ENGINE, (s) => s.replace("status: stable", "status: stable\ngenerated: { by: process:test, at: soon }"));
+    const r = await real("2026-11-05T12:00:00Z");
+    expect(pairs(r)).toEqual([["E4", ENGINE], ["E9", ENGINE]]);
   });
 
   test("a source path counts too, once, and an untracked or missing path is not E9", async () => {

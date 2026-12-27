@@ -4,6 +4,7 @@
 
 import { readFileSync, existsSync, writeFileSync, statSync, readdirSync, mkdirSync } from "node:fs";
 import { join, dirname, resolve, posix } from "node:path";
+import { generateCli } from "./gen-cli";
 
 export type Finding = { code: string; file: string; message: string };
 export type Concept = {
@@ -158,6 +159,7 @@ function checkStructure(c: Concept, now: Date, errors: Finding[]) {
   if (status && !STATUSES.has(status)) f("E1", `status \`${status}\` is not draft, stable or deprecated`);
   const verified = c.fm.verified;
   if (verified !== undefined && !Array.isArray(verified)) f("E4", "`verified` must be a list");
+  else if (c.fm.generated !== undefined && !isStamp(c.fm.generated)) f("E4", "`generated` needs `by` and an ISO date `at`");
   else {
     if (status === "stable" && !isStamp(c.fm.generated) && !verified?.length) f("E4", "a stable concept needs at least one verified entry");
     for (const v of verified ?? []) if (!isStamp(v)) f("E4", "each verified entry needs `by` and an ISO date `at`");
@@ -287,9 +289,9 @@ export async function gitHasChanges(repoRoot: string, repoPath: string): Promise
 const localDay = (d: Date) =>
   [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
 
-/** The dates a concept counts as verified: `generated.at` for a generated one, else each `verified.at`. */
+/** Each `verified.at`. */
 function verifications(c: Concept): string[] {
-  const stamps = isStamp(c.fm.generated) ? [c.fm.generated] : Array.isArray(c.fm.verified) ? c.fm.verified : [];
+  const stamps = Array.isArray(c.fm.verified) ? c.fm.verified : [];
   return stamps.filter(isStamp).map((v: any) => isoDate(v.at)!);
 }
 
@@ -305,11 +307,11 @@ async function checkStale(
   gitDirty: NonNullable<LintOptions["gitDirty"]>,
   errors: Finding[],
 ) {
-  if (c.fm.status !== "stable") return;
+  // A generated concept's truth is the `--with-binary` comparison, not a date.
+  if (c.fm.status !== "stable" || isStamp(c.fm.generated)) return;
   const dates = verifications(c);
   if (!dates.length) return; // E4 already reported
   const newest = dates.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
-  const wayOut = isStamp(c.fm.generated) ? "regenerate it" : "add a `verified` entry after re-reading the concept";
   for (const p of new Set(repoPaths(c))) {
     if (!inRepository(repoRoot, p)) continue; // E5 already reported
     let change: { day: string; instant: number };
@@ -326,7 +328,7 @@ async function checkStale(
     // Any entry that covers the change will do, not only the newest: a date-only entry can cover a commit
     // that a later instant on the same day does not.
     if (dates.some((at) => covers(at, change))) continue;
-    const message = `stale: \`${p}\` ${what} after the last verification (${newest}); ${wayOut}, or set \`status: draft\``;
+    const message = `stale: \`${p}\` ${what} after the last verification (${newest}); add a \`verified\` entry after re-reading the concept, or set \`status: draft\``;
     errors.push({ code: "E9", file: c.file, message });
   }
 }
@@ -478,6 +480,26 @@ function checkLog(bundleDir: string, errors: Finding[]) {
   });
 }
 
+/** A generated file apart from when it was generated. */
+const stripAt = (s: string) => s.replace(/^(generated: \{.*\bat: )[^,}\s]+/m, "$1<at>");
+
+/** With a binary, `interfaces/cli.md` must be what `gen-cli.ts` would write for it now. */
+async function checkCli(bundleDir: string, binary: string | undefined, now: Date, errors: Finding[]) {
+  if (binary === undefined) return;
+  const file = "interfaces/cli.md";
+  const f = (message: string) => errors.push({ code: "E10", file, message });
+  const todo = "run `bun knowledge/gen-cli.ts <binary>`";
+  let fresh: string;
+  try {
+    fresh = await generateCli(binary, now);
+  } catch (e) {
+    return f(`cannot regenerate the CLI reference: ${(e as Error).message}`);
+  }
+  const have = readIfExists(join(bundleDir, file));
+  if (have === null) f(`missing; ${todo}`);
+  else if (stripAt(have) !== stripAt(fresh)) f(`differs from the binary's --help; ${todo}`);
+}
+
 export async function lint(bundleDir: string, repoRoot: string, opts: LintOptions = {}): Promise<LintResult> {
   const errors: Finding[] = [];
   const warnings: Finding[] = [];
@@ -512,7 +534,7 @@ export async function lint(bundleDir: string, repoRoot: string, opts: LintOption
   for (const dir of unlisted) indexes.delete(`${dir}/index.md`);
   checkIndexes(bundleDir, indexes, errors);
   checkLog(bundleDir, errors);
-  // Task 5: generated CLI reference.
+  await checkCli(bundleDir, opts.binary, now, errors);
   return { errors, warnings, indexes, concepts };
 }
 
