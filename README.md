@@ -2,7 +2,7 @@
 
 singularrag is a local, model-optional tool for a person understanding a corpus. It indexes code, text documents and database schemas (Prisma, SQL DDL) from one or several folders into a single SQLite map, extracts people, systems, concepts, processes and their steps with a local Ollama model, and shows the result as a ranked map, a knowledge graph, Journeys and a retrieval panel where every item carries its provenance. The same index is served to coding agents over MCP; that side is frozen. The person is the user.
 
-Status: v0; the person-facing UI, the agent tools and the walks gate are in place.
+Status: v0; the person-facing UI, the agent tools and the walks that judge it are in place.
 
 ## Install
 
@@ -80,4 +80,4 @@ Building from source needs Bun for the UI: `cd ui && bun install && bun run buil
 
 ## Where the knowledge is
 
-Everything about how singularrag is built, what it stores, what it serves and why it is the way it is lives in the knowledge bundle at [`knowledge/index.md`](knowledge/index.md): components, schemas, interfaces, runbooks, decisions and terms, each checked against the code it describes. The measured results of every eval and walk run stay in [`eval/README.md`](eval/README.md). Dated design specs and plans under `docs/` are history.
+Everything about how singularrag is built, what it stores, what it serves and why it is the way it is lives in the knowledge bundle at [`knowledge/index.md`](knowledge/index.md): components, schemas, interfaces, runbooks, decisions and terms. A concept marked `stable` has been checked by a person against the code it describes; a `draft` has not. The measured results of every eval and walk run stay in [`eval/README.md`](eval/README.md). Dated design specs and plans under `docs/` are history.
