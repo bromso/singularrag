@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { lint, isoDate, splitFrontmatter, readConcept, TYPES, DIRS } from "./lint";
+import { lint, isoDate, splitFrontmatter, readConcept, repoPaths, resolveLink, TYPES, DIRS } from "./lint";
 
 const FIXTURE = join(import.meta.dir, "__fixtures__", "conformant");
 let root: string;
@@ -19,6 +19,7 @@ const noGit = async () => null;
 const run = (opts = {}) => lint(bundle, root, { gitDate: noGit, now: new Date("2026-10-30T12:00:00Z"), ...opts });
 const codes = (r: { errors: { code: string }[] }) => r.errors.map((e) => e.code).sort();
 const pairs = (r: { errors: { code: string; file: string }[] }) => r.errors.map((e) => [e.code, e.file]).sort();
+const warned = (r: { warnings: { code: string; file: string }[] }) => r.warnings.map((w) => [w.code, w.file]).sort();
 const edit = (rel: string, f: (s: string) => string) => {
   const p = join(bundle, rel);
   writeFileSync(p, f(readFileSync(p, "utf8")));
@@ -203,5 +204,119 @@ describe("command line", () => {
       expect(err.split("\n")).toHaveLength(1);
       expect(err).toContain("usage:");
     }
+  });
+});
+
+describe("paths and links", () => {
+  const toEngine = "(../components/engine.md)";
+
+  test("a resource or source path that does not exist is E5", async () => {
+    edit("components/engine.md", (s) => s.replace("resource: src/engine.rs", "resource: src/missing.rs\nsources:\n  - { resource: docs/nope.md, title: Nope }\n  - { resource: https://example.com/spec, title: Web }\n  - { resource: http://example.com/spec }"));
+    const r = await run();
+    expect(pairs(r)).toEqual([["E5", "components/engine.md"], ["E5", "components/engine.md"]]);
+    const messages = r.errors.map((e) => e.message).join(" ");
+    expect(messages).toContain("src/missing.rs");
+    expect(messages).toContain("docs/nope.md");
+  });
+
+  test("only the path part of a resource or source is checked, and it stays in the repository", async () => {
+    edit("components/engine.md", (s) => s.replace("resource: src/engine.rs", "resource: src/engine.rs#1-run\nsources:\n  - { resource: src/engine.rs#2-more }"));
+    expect((await run()).errors).toEqual([]);
+    expect(repoPaths(readConcept(bundle, "components/engine.md").concept!)).toEqual(["src/engine.rs", "src/engine.rs"]);
+    edit("terms/run.md", (s) => s.replace("status: draft", 'status: draft\nresource: "#heading"'));
+    edit("runbooks/run-it.md", (s) => s.replace("status: draft", `status: draft\nresource: ../${root.split("/").pop()}/src/engine.rs`));
+    expect(pairs(await run())).toEqual([["E5", "runbooks/run-it.md"], ["E5", "terms/run.md"]]);
+  });
+
+  test("sources that are not a list of mappings with a string resource are E5", async () => {
+    edit("terms/run.md", (s) => s.replace("status: draft", "status: draft\nsources: src/engine.rs"));
+    edit("runbooks/run-it.md", (s) => s.replace("status: draft", "status: draft\nsources: [src/engine.rs]"));
+    edit("components/engine.md", (s) => s.replace("status: stable", "status: stable\nsources:\n  - { title: No resource }\n  - { resource: 7 }"));
+    const r = await run();
+    expect(pairs(r)).toEqual([["E5", "components/engine.md"], ["E5", "runbooks/run-it.md"], ["E5", "terms/run.md"]]);
+    for (const e of r.errors) expect(e.message).toBe("`sources` must be a list of mappings, each with a string `resource`");
+  });
+
+  test("a broken relative link is E6", async () => {
+    edit("terms/run.md", (s) => s.replace(toEngine, "(../components/motor.md)"));
+    const r = await run();
+    expect(pairs(r)).toEqual([["E6", "terms/run.md"]]);
+    expect(r.errors[0].message).toContain("components/motor.md");
+  });
+
+  test("links with fragments and dot prefixes resolve, absolute links do not", async () => {
+    edit("terms/run.md", (s) => s.replace(toEngine, "(./../components/engine.md#interface) and [here](#related)"));
+    expect((await run()).errors).toEqual([]);
+    edit("terms/run.md", (s) => s.replace("(./../components/engine.md#interface)", "(/knowledge/components/engine.md)"));
+    expect(pairs(await run())).toEqual([["E6", "terms/run.md"]]);
+    expect(resolveLink("terms/run.md", "#related")).toBe("terms/run.md");
+    expect(resolveLink("terms/run.md", "/components/engine.md")).toBeNull();
+  });
+
+  test("a link inside an inline code span is not a link", async () => {
+    edit("terms/run.md", (s) => s + "\nWrite `[a](gone.md)` or ``a ` [b](gone.md)`` or [`c](x)`](../components/engine.md).\n");
+    expect((await run()).errors).toEqual([]);
+    expect(readConcept(bundle, "terms/run.md").concept!.links).toEqual(["../components/engine.md", "../components/engine.md"]);
+    // an unmatched backtick opens nothing, and a span does not cross a blank line
+    edit("terms/run.md", (s) => s + "\nA ` stray.\n\n[gone](gone.md) and ` another.\n");
+    expect(pairs(await run())).toEqual([["E6", "terms/run.md"]]);
+  });
+
+  test("a link to an existing reserved file resolves", async () => {
+    edit("terms/run.md", (s) => s + "\n[root](../index.md) and [log](../log.md)\n");
+    expect((await run()).errors).toEqual([]);
+    edit("terms/run.md", (s) => s + "\n[none](../terms/index.md)\n");
+    expect(pairs(await run())).toEqual([["E6", "terms/run.md"]]);
+  });
+
+  test("a link to a directory with a trailing slash resolves", async () => {
+    edit("terms/run.md", (s) => s + "\n[components](../components/) and [root](../)\n");
+    expect((await run()).errors).toEqual([]);
+  });
+
+  test("a link to a directory without the trailing slash is E6", async () => {
+    edit("terms/run.md", (s) => s + "\n[components](../components)\n");
+    expect(pairs(await run())).toEqual([["E6", "terms/run.md"]]);
+  });
+
+  test("a link that escapes the bundle is E6, even when the file exists", async () => {
+    writeFileSync(join(root, "README.md"), "# Readme\n");
+    edit("terms/run.md", (s) => s + "\n[readme](../../README.md)\n");
+    const r = await run();
+    expect(pairs(r)).toEqual([["E6", "terms/run.md"]]);
+    expect(r.errors[0].message).toContain("concepts link only inside the bundle");
+    expect(r.errors[0].message).toContain("backticks");
+  });
+});
+
+describe("warnings", () => {
+  const five = ["decisions/engine-in-rust.md", "interfaces/engine-run.md", "runbooks/run-it.md", "schemas/run-shape.md", "terms/run.md"];
+
+  test("a tag used by one concept is W1, however often that concept repeats it", async () => {
+    expect(warned(await run())).toEqual([["W1", "components/engine.md"]]);
+    edit("components/engine.md", (s) => s.replace("tags: [fixture, engine]", "tags: [fixture, fixture, engine]"));
+    expect(warned(await run())).toEqual([["W1", "components/engine.md"]]);
+  });
+
+  test("an orphan is W2 and an empty Related on a Component is W5", async () => {
+    edit("components/engine.md", (s) => s.replace(/## Related\n[\s\S]*$/, "## Related\n\n`[Run](../terms/run.md)`\n\n## Notes\n\n[itself](engine.md)\n"));
+    expect(warned(await run())).toEqual(
+      [...five.map((f) => ["W2", f]), ["W1", "components/engine.md"], ["W5", "components/engine.md"]].sort(),
+    );
+  });
+
+  test("a draft older than 90 days by its newest verified is W3", async () => {
+    const stamp = (at: string) => `status: draft\nverified:\n  - { by: human:jonas, at: 2025-01-01 }\n  - { by: human:jonas, at: ${at} }`;
+    edit("terms/run.md", (s) => s.replace("status: draft", stamp("2026-08-01"))); // 90.5 days
+    edit("runbooks/run-it.md", (s) => s.replace("status: draft", stamp("2026-08-02"))); // 89.5 days
+    expect(warned(await run())).toEqual([["W1", "components/engine.md"], ["W3", "terms/run.md"]]);
+  });
+
+  test("a body over 400 lines is W4", async () => {
+    const pad = (rel: string, total: number) =>
+      edit(rel, (s) => s + "line\n".repeat(total - splitFrontmatter(s).body.trimEnd().split("\n").length));
+    pad("terms/run.md", 401);
+    pad("runbooks/run-it.md", 400);
+    expect(warned(await run())).toEqual([["W1", "components/engine.md"], ["W4", "terms/run.md"]]);
   });
 });

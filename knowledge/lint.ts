@@ -88,6 +88,14 @@ function stripFences(body: string): string {
 }
 
 const LINK_RE = /\[[^\]]*\]\(([^)\s]+)\)/g;
+// A backtick run closed by a run of the same length, within one paragraph.
+const CODE_SPAN_RE = /(?<![`\\])(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\1(?!`)/g;
+
+/** The relative link targets in unfenced Markdown, as written. */
+function linksIn(prose: string): string[] {
+  const targets = [...prose.replace(CODE_SPAN_RE, "").matchAll(LINK_RE)].map((m) => m[1]);
+  return targets.filter((t) => !/^[a-z]+:/i.test(t)); // URLs are not concept links
+}
 
 export function readConcept(bundleDir: string, file: string): { concept: Concept | null; error?: Finding } {
   const text = readFileSync(join(bundleDir, file), "utf8");
@@ -96,14 +104,8 @@ export function readConcept(bundleDir: string, file: string): { concept: Concept
   if (typeof fm.description === "string") fm.description = fm.description.replace(/\n$/, ""); // block scalars keep one
   const prose = stripFences(body);
   const headings = prose.split("\n").filter((l) => l.startsWith("## ")).map((l) => l.trimEnd());
-  const links: string[] = [];
-  for (const m of prose.matchAll(LINK_RE)) {
-    const t = m[1];
-    if (/^[a-z]+:/i.test(t)) continue; // URLs are not concept links
-    links.push(t);
-  }
   const dir = file.includes("/") ? file.split("/")[0] : "";
-  return { concept: { file, dir, fm, body, prose, headings, links } };
+  return { concept: { file, dir, fm, body, prose, headings, links: linksIn(prose) } };
 }
 
 /** An ISO date or instant from a frontmatter value (YAML may hand back a string or a Date), else null. */
@@ -155,6 +157,84 @@ function checkStructure(c: Concept, errors: Finding[]) {
   if (c.prose.split("\n").some((l) => /^# /.test(l))) f("E7", "no H1 in the body; `title` is the H1");
 }
 
+const sourcesOf = (c: Concept): unknown[] => (Array.isArray(c.fm.sources) ? c.fm.sources : []);
+const isSource = (v: unknown): v is { resource: string } => typeof v === "object" && v !== null && isText((v as any).resource);
+const tagsOf = (c: Concept) => new Set((Array.isArray(c.fm.tags) ? c.fm.tags : []).map(String));
+
+/** The repository paths a concept points at: `resource` and each `sources` entry that is not a web URL. */
+export function repoPaths(c: Concept): string[] {
+  const all = isText(c.fm.resource) ? [c.fm.resource] : [];
+  for (const s of sourcesOf(c)) if (isSource(s) && !/^https?:\/\//i.test(s.resource)) all.push(s.resource);
+  return all.map((p) => p.split("#")[0]);
+}
+
+/** A link target as a bundle-relative path; null when it is absolute or leaves the bundle. */
+export function resolveLink(fromFile: string, target: string): string | null {
+  const path = target.split("#")[0];
+  if (path === "") return fromFile; // a pure fragment points at itself
+  if (path.startsWith("/")) return null;
+  const p = posix.join(posix.dirname(fromFile), path);
+  return p === ".." || p.startsWith("../") ? null : p;
+}
+
+function checkPaths(c: Concept, repoRoot: string, bundleDir: string, errors: Finding[]) {
+  const f = (code: string, message: string) => errors.push({ code, file: c.file, message });
+  const sources = c.fm.sources;
+  if (sources !== undefined && (!Array.isArray(sources) || !sources.every(isSource))) {
+    f("E5", "`sources` must be a list of mappings, each with a string `resource`");
+  }
+  for (const p of repoPaths(c)) {
+    const inRepo = p !== "" && !posix.normalize(p).startsWith("../");
+    if (!inRepo || !existsSync(join(repoRoot, p))) f("E5", `path \`${p}\` does not exist in the repository`);
+  }
+  for (const t of c.links) {
+    const r = resolveLink(c.file, t);
+    if (r === null) {
+      f("E6", `link \`${t}\` leaves the bundle: concepts link only inside the bundle, and code is named in backticks`);
+      continue;
+    }
+    const path = join(bundleDir, r);
+    // A directory is linked with its trailing slash.
+    if (!existsSync(path) || (!r.endsWith("/") && statSync(path).isDirectory())) f("E6", `link \`${t}\` does not resolve (${r})`);
+  }
+}
+
+const DAY_MS = 86_400_000;
+
+/** The `## Related` section: from its heading to the next one. */
+function related(prose: string): string {
+  const lines = prose.split("\n");
+  const start = lines.findIndex((l) => l.trimEnd() === "## Related");
+  if (start < 0) return "";
+  const end = lines.findIndex((l, i) => i > start && l.startsWith("## "));
+  return lines.slice(start + 1, end < 0 ? undefined : end).join("\n");
+}
+
+function checkWarnings(concepts: Concept[], now: Date, warnings: Finding[]) {
+  const tagCount = new Map<string, number>();
+  const linked = new Set<string>();
+  for (const c of concepts) {
+    for (const t of tagsOf(c)) tagCount.set(t, (tagCount.get(t) ?? 0) + 1);
+    for (const l of c.links) {
+      const r = resolveLink(c.file, l);
+      if (r && r !== c.file) linked.add(r);
+    }
+  }
+  for (const c of concepts) {
+    const w = (code: string, message: string) => warnings.push({ code, file: c.file, message });
+    for (const t of tagsOf(c)) if (tagCount.get(t) === 1) w("W1", `tag \`${t}\` is used by this concept only`);
+    if (!linked.has(c.file)) w("W2", "no other concept links here");
+    if (c.fm.status === "draft" && Array.isArray(c.fm.verified)) {
+      const dates = c.fm.verified.map((v: any) => isoDate(v?.at)).filter((d) => d !== null).map((d) => Date.parse(d));
+      if (dates.length && now.getTime() - Math.max(...dates) > 90 * DAY_MS) w("W3", "draft for more than 90 days");
+    }
+    if (c.body.replace(/\n$/, "").split("\n").length > 400) w("W4", "body is over 400 lines");
+    if (c.fm.type === "Component" && linksIn(related(c.prose)).length === 0) {
+      w("W5", "a Component should link its schemas, interfaces, decisions and terms under ## Related");
+    }
+  }
+}
+
 export async function lint(bundleDir: string, repoRoot: string, opts: LintOptions = {}): Promise<LintResult> {
   const errors: Finding[] = [];
   const warnings: Finding[] = [];
@@ -167,7 +247,9 @@ export async function lint(bundleDir: string, repoRoot: string, opts: LintOption
       checkStructure(concept, errors);
     }
   }
-  // Task 2: paths and links; Task 3: indexes and log; Task 4: staleness; Task 5: generated CLI reference.
+  for (const c of concepts) checkPaths(c, repoRoot, bundleDir, errors);
+  checkWarnings(concepts, opts.now ?? new Date(), warnings);
+  // Task 3: indexes and log; Task 4: staleness; Task 5: generated CLI reference.
   const indexes = new Map<string, string>();
   return { errors, warnings, indexes, concepts };
 }
