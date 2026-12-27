@@ -29,7 +29,6 @@ knowledge/
   index.md          # bundle root: the one-paragraph "what it is", okf_version, a hand-written reading
                     # order, then the generated listing of the six directories
   log.md            # one line per change to the bundle, newest first
-  package.json      # the lint's one dependency (yaml); bun install --cwd knowledge
   lint.ts           # the lint, --fix and --check (§6); lint.test.ts and __fixtures__/ beside it
   gen-cli.ts        # regenerates interfaces/cli.md from the binary's --help
   __fixtures__/     # one conformant bundle and one bundle per failure class, for the tests
@@ -113,7 +112,9 @@ No H1 in the body; `title` is the H1. `## Related` lists links to the concept's 
 
 ## 6. Validation
 
-**Command.** `bun knowledge/lint.ts` reads every `.md` under `knowledge/`, exits 1 on any error, prints warnings without failing. `--fix` rewrites every `index.md` from frontmatter. `--check` is `--fix` without writing and fails when a regenerated index would differ. `--with-binary <path>` additionally regenerates `interfaces/cli.md` in memory and fails if the committed file differs. One dependency, `yaml`, declared in `knowledge/package.json`. Tests: `bun test knowledge/` over `knowledge/__fixtures__/`: one conformant bundle, one bundle per error class below, each test asserting the error code and the file it names.
+*Amended 2026-10-30 (plan).* Bun 1.4 parses YAML natively; the lint has no package.json.
+
+**Command.** `bun knowledge/lint.ts` reads every `.md` under `knowledge/`, exits 1 on any error, prints warnings without failing. `--fix` rewrites every `index.md` from frontmatter. `--check` is `--fix` without writing and fails when a regenerated index would differ. `--with-binary <path>` additionally regenerates `interfaces/cli.md` in memory and fails if the committed file differs. No dependencies: frontmatter is parsed with `Bun.YAML` (Bun 1.4). Tests: `bun test knowledge/` over `knowledge/__fixtures__/`: one conformant bundle, one bundle per error class below, each test asserting the error code and the file it names.
 
 **Errors** (conformance failures; CI red):
 
@@ -129,7 +130,7 @@ No H1 in the body; `title` is the H1. `## Related` lists links to the concept's 
 
 **Warnings:** a tag used by one concept; a concept no other concept links to (root index excluded); a `draft` older than 90 days by its newest `verified` or, absent that, its first git commit; a body over 400 lines; a Component whose `## Related` is empty.
 
-**CI.** A `knowledge` job in the existing GitHub Actions workflow: checkout with `fetch-depth: 0`, `bun install --cwd knowledge`, `bun test knowledge/`, `bun knowledge/lint.ts --check`. The Rust job gains one step after its build: `bun knowledge/lint.ts --check --with-binary target/debug/singularrag`.
+**CI.** A `knowledge` job in the existing GitHub Actions workflow: checkout with `fetch-depth: 0`, `bun test knowledge/`, `bun knowledge/lint.ts --check`. The Rust job gains one step after its build: `bun knowledge/lint.ts --check --with-binary target/debug/singularrag`.
 
 **What a conformance failure means.** Any error above. Warnings never block. A PR that changes code under a `stable` concept's `resource` or sources must touch that concept (re-verify or draft) in the same PR; that is the whole discipline.
 
