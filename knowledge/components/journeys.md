@@ -15,7 +15,7 @@ sources:
   - resource: docs/superpowers/specs/2026-09-24-singularrag-journeys-design.md
     title: Journeys design
 ---
-A process is an entity of type `process`, and its journey is the ordered list of steps that sections document for it. Each step has a text, a role, the systems it touches and the section that states it.
+A process is an entity of type `process`, and its journey is the ordered list of steps that sections document for it. Each step has a text and the section that states it, and can have a role and systems it touches.
 
 The step rows are stored. The links from a step to code are not: they are derived each time they are read, so they cannot outlive the code they point to.
 
@@ -32,7 +32,7 @@ Attach a steps answer to a process, read the steps back in order, and find the c
 - `process_steps(conn, index, process_id)`: the `StepView` list with roles, systems, section and links.
 - `render_steps(process_steps, out)`: one line per step for the `entities` tool.
 
-The `entities` tool prints all steps of a matched process, with the first link of each and a count of the rest. `GET /api/processes` and the entity detail route serve at most 30 steps per process with their links. The [knowledge layer](knowledge-layer.md) also uses the links as `implements` seeds for `repo_map`.
+The `entities` tool prints all steps of a matched process, with the first link of each and a count of the rest. `GET /api/processes` and the entity detail route serve at most 30 steps per process with their links. The [knowledge layer](knowledge-layer.md) also turns the system-name links among each step's first `LINK_LIMIT` into `implements` seeds for `repo_map`; mention links seed nothing.
 
 ## Depends on
 
@@ -43,16 +43,16 @@ The `entities` tool prints all steps of a matched process, with the first link o
 ## Invariants
 
 - The process name of a steps answer wins over the type the entity prompt gave. It resolves to a `process` entity of the section, else to an entity of that name anywhere, retyped `process`, else to a new one; in the last two cases the section gains a mention of it. Only an empty name discards the answer.
-- Applying steps first removes the section's previous steps, so applying twice gives the same rows.
-- A role or system resolves among the section's own entities, preferring the expected type and accepting any. An unresolved role keeps its text in `role_text`; an unresolved system is dropped.
+- Applying steps first removes the section's previous steps, so applying twice gives the same steps.
+- A role or system resolves among the section's own entities, preferring the expected type and accepting any. Every role's text is kept in `role_text`, with no `role_id` when unresolved; an unresolved system is dropped.
 - A step with empty text is dropped, and an answer keeps at most `MAX_STEPS` (30).
-- Steps are ordered by the start line of their section and then by their ordinal, without regard to file, and renumbered from 1 when read.
-- A link first lists code that the section mentions: a symbol in another file whose name is referenced within the section's lines. These are ordered by path and name.
+- Steps are ordered by the start line of their section and then by their ordinal, without regard to file. `process_steps` renumbers them from 1.
+- A step's links start with code that its section mentions: a code symbol in another file whose name is referenced within the section's lines. These are ordered by path and name.
 - Then come symbols that a system of the step names. The system name, lowercased with everything but letters and digits removed, must equal one or more consecutive tokens of the symbol name or file stem. `okta` matches `oktaClient` and does not match `tokta`.
 - A system name under `MIN_SYSTEM_CHARS` (3) matches nothing.
-- System matches are ordered by the number of other files that reference the name, then path and name.
+- System matches are ordered by the number of other files that reference the name, most referenced first, then by path and name.
 - A step has at most `LINK_LIMIT` (3) links, and the count of the rest is kept.
-- Sections, documents, elements and CSS rules are never links. Config keys, tables and columns are.
+- Sections, documents, elements and CSS rules are never links. Config keys, tables and columns can be.
 - The code index reads the whole store and applies neither `map.toml` excludes nor the support-file rule of [ranking](ranking.md), so a link can name a test or an excluded file.
 - Steps are deleted with their section. A process entity stays while any section mentions it, with or without steps.
 

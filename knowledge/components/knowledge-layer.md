@@ -37,7 +37,7 @@ Drain `extract_queue` without losing or repeating model work, keep the entity gr
 
 A queue row is at `stage` 0 (entities to extract) or 1 (steps to extract). A tick embeds up to `EMBED_PER_TICK` (50) queued sections, then works up to `EXTRACT_PER_TICK` (5) rows at stage 1 and up to 5 at stage 0. A section whose extraction names a `process` moves to stage 1 for the [journeys](journeys.md) prompt; any other leaves the queue.
 
-The engine gives a tick `KNOWLEDGE_TICK_BUDGET` (20 s). The actor re-ticks at once while sections remain and the last tick made progress or was interrupted by a waiting call, and otherwise waits 30 s.
+The engine gives a tick `KNOWLEDGE_TICK_BUDGET` (20 s). The actor re-ticks at once while sections remain and the last tick made progress or was interrupted by a waiting call, and met no outage, and otherwise waits 30 s.
 
 ## Depends on
 
@@ -47,20 +47,33 @@ The engine gives a tick `KNOWLEDGE_TICK_BUDGET` (20 s). The actor re-ticks at on
 
 ## Invariants
 
-- The queue is worked only by the actor, which `serve` and `mcp` run. One-shot commands, `eval` and `walk` included, never tick; they can load a checked-in extraction, and they still embed queries when the index has vectors. Under `mcp` the actor learns of pending sections from a call that refreshes, so extraction starts after the first one.
+- Only the actor, which `serve` and `mcp` run, ticks the queue. One-shot commands never tick.
+- `eval` and `walk` can load a checked-in extraction.
+- A one-shot command that ranks or matches entities still embeds the query when the index has vectors, unless `--no-models` is given.
+- Under `mcp` the actor learns of pending sections from a call that refreshes, so extraction starts after the first one.
 - Section text, path and heading, entity and relation texts, queries and themes are sent to the configured Ollama URL, on this machine by default, and the code names no other address. The client leaves proxy variables in force, so a proxy in the environment can carry them elsewhere. An `api` value in `[models]` is refused with a config error.
-- A model outage is not an error of the tick: it is stored as `models_error` in `meta`, ends the tick and leaves the rows queued.
-- A generation that answers something other than JSON twice, times out or returns HTTP 5xx costs the row one attempt and the tick continues. At `MAX_ATTEMPTS` (3) the row is no longer pending. Each stage counts its own attempts. A failed embed call is an outage, not an attempt.
+- A model outage is not an error of the tick: it is stored as `models_error` in `meta`, ends the tick and leaves unfinished rows queued. A failed vector for a process that a steps answer created is only logged.
+- A generation that answers something other than JSON twice, times out or returns HTTP 5xx costs the row one attempt, and the tick continues.
+- At `MAX_ATTEMPTS` (3) the row is no longer pending.
+- Each stage counts its own attempts.
+- A failed embed call for a section or an extraction is an outage, not an attempt.
+- A stage-0 row is extracted only once its section has a vector. A tick whose section embedding fails ends before either stage, so a failing embed model blocks new extraction.
 - Each request in a tick has `TICK_TIMEOUT` (120 s) and no retry on a timeout; a query-time call has 30 s and one retry.
 - A tick claims rows with `claimed_at_ms` before any model call, so two processes do not do the same work. A claim older than `CLAIM_STALE_MS` (600 s) can be taken over.
 - Model calls of a tick run outside transactions. The extraction, its new vectors and the queue change of one section commit together, and so do steps and the removal of the row.
-- Extraction and steps answers are cached by the hash of the section body, written as soon as they parse. Vectors are cached by hash and model.
+- Extraction and steps answers are written to their caches as soon as they parse.
+- `extraction_cache` and `steps_cache` are keyed by the hash of the section body alone, not by model, prompt, path or heading. Changing the extract model or a prompt re-extracts nothing that is cached, and identical bodies in different files share one answer.
+- Section vectors are cached by body hash and embedding model. Entity and relation vectors are not cached.
 - A model receives `squeeze_ws` of the body. The hash and full-text search use the stored body.
 - Text over `MAX_PART_CHARS` (6000) is extracted in parts whose answers are merged.
 - Applying an extraction replaces what that section said before: its mentions, relations and steps.
-- Entities are one per `norm_name`: lowercase, single spaces, no trailing punctuation. An unknown type becomes `concept`. A new `process` answer upgrades a stored entity of any other type, and no other type replaces a stored one. Within one answer the first name and type win.
+- Entities are one per `norm_name`: lowercase, single spaces, with trailing `. , ; : ! ?` trimmed.
+- An unknown entity type becomes `concept`.
+- A new `process` answer upgrades a stored entity of any other type, and no other type replaces a stored one.
+- Within one extraction answer the first name and type of a `norm_name` win.
 - An entity that no section mentions is deleted with its vector and relations.
-- A different embedding model or dimension clears the vectors and knowledge rows and queues every section again; a load refuses instead.
+- A different embedding model or dimension clears the vectors, the knowledge rows and `embedding_cache` and queues every section with a body again. `extraction_cache` and `steps_cache` are kept.
+- A load that meets such a difference refuses instead of rebuilding.
 - A query matches an entity by name without a model: a whole-word phrase or token of at least three characters that is not a stopword. An explicit argument must equal the name after `norm_name`. By vector, up to `ENTITY_K` (10) entities at `ENTITY_MIN_SIM` (0.5) or closer match.
 - Only the `entities` tool follows a matched role or system to the processes that use it, at most `VIA_STEP_MAX` (5). `repo_map` seeds do not.
 

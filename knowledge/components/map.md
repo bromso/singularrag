@@ -54,9 +54,13 @@ The footer is `# N of M symbols shown`. When symbols are cut it adds how many ra
 - The budget covers the body, notes and file headers included, and not the first line or the footer.
 - When anything ranks, at least one symbol is served, even over the budget: a long note must not produce an empty map.
 - `fit` assumes that the rendered length grows with the item count. A change to `render` that shortens the text as items are added breaks the search.
-- `repo_map` records one retrieval with every served item and at most `CUT_RECORDED` (25) of the cut ones, and records the clamped budget. The footer states both numbers.
-- The retrieval is written before the text is built, because the header names its id.
-- A segment of `Extras` appears only when it applies. `repo_map` adds `models: unavailable` when its own query or theme embedding fails, without writing that to `meta`.
+- `repo_map` records one retrieval with every served item and at most `CUT_RECORDED` (25) of the cut ones.
+- The retrieval records the clamped budget, not the requested one.
+- The footer states both the number cut and the number recorded.
+- The retrieval and its items commit in one transaction.
+- Each item copies `path`, `name`, `line_start`, rank, score, the served flag and `reasons_json`, so the record stays readable after a re-index replaces the symbols.
+- The retrieval is written before the header is built, because the header names its id.
+- A segment of `Extras` appears only when it applies. `repo_map` and `entities` also add `models: unavailable` when their own query-time embedding fails, without writing that to `meta`.
 
 ## Related
 

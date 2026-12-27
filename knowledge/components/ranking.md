@@ -24,7 +24,7 @@ Turn a query, a list of focus files, the `MapConfig` and the prepared `Seeds` in
 
 ## Interface
 
-- `rank_symbols(store, config, query, focus_files, seeds)`: the ranked list. A missing query gives no terms, so only the seeds that need no text apply.
+- `rank_symbols(store, config, query, focus_files, seeds)`: the ranked list. A missing query gives no terms, so nothing matches by name, body or note; focus, pins and whatever `Seeds` carries still apply.
 - `ScoredSymbol`: `symbol_id`, `file_id`, `path`, `name`, `kind`, `line_start`, `line_end`, `signature`, `score` and `reasons`.
 - `Reasons`: `score`, `file_rank`, `seeds`, `referenced_by`, `pinned`, `fts_hit`, `query_ident_match`, `note_hit`, `body_hit`, `semantic`, `entities`, `themes` and `implements`.
 - `pagerank(n, edges, personalization)`, `hit_shares(hits)`, `fts_body_hits(store, terms)`, `is_support_file(path)` and `note_matches(text, terms)`.
@@ -46,10 +46,10 @@ The seeds add to a file's starting weight, each at most once per file:
 | `pinned` | `PIN_BOOST` (10) | `map.toml` pins the path |
 | `query:<terms>` | `FTS_FILE_BOOST` (5) | a symbol name or section body in the file matches |
 | `note` | `NOTE_BOOST` (5) | a note on the file or its symbol shares a whole word with the query |
-| `semantic` | 5 × similarity | a section is among the `SEMANTIC_K` (20) nearest to the query vector |
+| `semantic` | 5 × similarity | a section is among the `SEMANTIC_K` (20) nearest to the query vector, with a positive similarity |
 | `entity:<name>` | `NOTE_BOOST` (5) | a section mentions a matched entity |
-| `implements:<system>` | `IMPLEMENTS_BOOST` (2.5) | code matches a system in a matched process's steps |
-| `theme` | 5 × similarity | a section states a relation near a theme |
+| `implements:<system>` | `IMPLEMENTS_BOOST` (2.5) | code is one of a matched process's step links (at most `LINK_LIMIT` per step) through a system name |
+| `theme` | 5 × similarity | a section states one of the `THEME_K` (10) relations nearest to a theme, with a positive similarity |
 
 ## Depends on
 
@@ -65,13 +65,18 @@ The seeds add to a file's starting weight, each at most once per file:
 - The support-file rule belongs to `rank_symbols`. `find_symbol`, `trace_path`, `changed` and `entities` do not apply it.
 - A path excluded in `map.toml` leaves the graph: its symbols are not ranked and its refs add no edges. A skipped file is not in the graph either.
 - An exclude ending in `/` covers a directory. A pin matches one exact path.
-- A file that refers to its own symbol is kept out of PageRank and counted in the distribution and in `referenced_by`. A file cannot raise its own rank this way, and local use still shows.
-- A file's rank is distributed to its symbols, never copied to each: many definitions of one name would otherwise fill the budget.
+- A reference from a file to its own symbol is kept out of PageRank but counted in the distribution and in `referenced_by`, so a file cannot raise its own rank and local use still shows.
+- Incoming edge rank is divided among same-named symbols of a file, and the hit bonus among the file's hits, so many definitions of one name do not fill the budget.
+- The unreferenced sliver and the symbol-note bonus are per symbol and not divided.
 - A symbol that nothing references scores `UNREFERENCED_FRACTION` (0.001) of its file's rank before any bonus, so it stays orderable.
-- `hit_shares` normalises body ranks within the file before it compares them with similarities, which are on another scale. A name, entity, theme or `implements` hit weighs 1.
-- Only a symbol-name hit feeds the query multiplier on edges. A body hit seeds its file and takes a share, but does not.
+- `hit_shares` normalises body ranks within the file before it compares them with similarities, which are on another scale.
+- A name, entity, theme or `implements` hit adds 1, once, to the larger of the symbol's normalised body rank and its similarity.
+- The query multiplier applies to a referenced name that is a query term, whose parts are all query terms, or that a symbol-name search matched.
+- A body hit seeds its file and takes a share, but does not turn the multiplier on.
 - `referenced_by` holds at most five files per symbol, by ref count and then path.
-- Without models, name-matched entities and the `implements` seeds of name-matched processes still apply. `--no-models` on `eval` and `walk` withholds the `semantic` and `theme` seeds and every entity found by vector.
+- Without models, name-matched entities and the `implements` seeds of name-matched processes still apply.
+- `--no-models` on `eval` and `walk` withholds the `semantic` and `theme` seeds and every entity found by vector.
+- The UI reads `seeds` for the exact strings `focus` and `pinned` and the prefix `query:`, so renaming one silently changes what the panel says.
 - A reason is set only from data the score used or the index holds, because the UI turns each field into a statement to the person.
 
 ## Related
