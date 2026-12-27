@@ -15,7 +15,7 @@ sources:
   - resource: crates/singularrag-core/src/knowledge.rs
     title: Step hop of the entities tool
 ---
-A hop is one step of a traversal. From a symbol it follows refs: the first hop of a blast radius reaches the files that mention its name, and each later hop reaches the files that mention any symbol defined in the previous ones, up to `MAX_DEPTH` (3). From an entity, a connection walk reaches the sections that mention it and the entities related to it. A connection walk sets `hops`, 2 by default, and `trace_path` searches for a chain of at most 6 hops. The `entities` tool also takes one hop from a matched role or system to the processes whose steps use it.
+A hop is one step of a traversal. From a symbol it follows refs: the first hop of a blast radius reaches the files that mention its name, and each later hop reaches further files that mention any symbol defined in the files of the hop before, up to `MAX_DEPTH` (3). From an entity, a connection walk reaches the sections that mention it and the entities related to it. A connection walk sets `hops`, 2 by default, and `trace_path` searches for a chain of at most 6 hops. The `entities` tool also takes one hop from a matched role or system to at most five processes whose steps use it.
 
 ## Related
 

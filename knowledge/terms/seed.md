@@ -11,7 +11,7 @@ sources:
   - resource: crates/singularrag-core/src/engine.rs
     title: Turns the models off
 ---
-A seed is extra weight on a file in the personalisation vector of PageRank, above the weight of 1 that every file starts with. Focus files, pinned files, full-text hits on symbol names or section text and matching notes add seeds without a model. The knowledge graph adds them for entities that the query or the caller names and, through `implements` links, for code whose name matches a system in a matched process. A local model adds them for sections near the query embedding, for entities near it and for themes the caller passes. Each ranked symbol lists the seeds of its file in its reasons, and `--no-models` on `eval` and `walk` withholds every seed that needs a model.
+A seed is extra weight on a file in the personalisation vector of PageRank, above the weight of 1 that every file starts with. Focus files, pinned files, full-text hits on symbol names or section text and matching notes add seeds without a model. The knowledge graph adds them for entities that the query or the caller names and, through `implements` links, for code whose name or file stem matches a system in a matched process. A local model adds them for sections near the query embedding, for entities near it and for themes the caller passes. In `repo_map`, each ranked symbol lists the seeds of its file in its reasons, and `--no-models` on `eval` and `walk` withholds every seed that needs a model.
 
 ## Related
 

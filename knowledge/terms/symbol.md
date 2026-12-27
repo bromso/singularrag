@@ -17,7 +17,7 @@ sources:
   - resource: ui/src/lib/join.ts
     title: Joins recorded items to current symbols
 ---
-A symbol is one row in `symbols`: a file, a `name`, a `kind`, `line_start`, `line_end` and a `signature`. Tree-sitter tags produce code symbols, the document extractor produces `section`, `element`, `rule`, `key` and `document` symbols, and the schema parsers produce `table` and `column` symbols. The repo map ranks and serves symbols, and walk files name them as `path::name`. Re-indexing a file deletes its rows and inserts new ones, and SQLite reuses ids, so an id does not identify a symbol over time. A join across a re-index uses path, name and line.
+A symbol is one row in `symbols`: a file, a `name`, a `kind`, `line_start`, `line_end` and a `signature`. Tree-sitter tags produce code symbols, the document extractor produces `section`, `element`, `rule`, `key` and `document` symbols, and the schema parsers produce `table` and `column` symbols. The repo map ranks and serves symbols, and walk files name them as `path::name`. Re-indexing a file deletes its rows and inserts new ones, and SQLite reuses ids, so an id does not identify a symbol over time. An id therefore cannot be trusted alone across a re-index; a join checks path and name, and uses the line to choose between duplicates.
 
 ## Related
 

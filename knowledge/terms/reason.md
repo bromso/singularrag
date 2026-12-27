@@ -1,7 +1,7 @@
 ---
 type: Term
 title: Reason
-description: The stored explanation of why a ranked symbol scored as it did
+description: The stored explanation of why a tool call returned a symbol
 status: draft
 sources:
   - resource: crates/singularrag-core/src/rank.rs
@@ -13,7 +13,7 @@ sources:
   - resource: ui/src/lib/reasons.ts
     title: Turns reasons into sentences
 ---
-A reason set is the record of what contributed to a symbol's rank: its score, the PageRank of its file, the seeds, up to five referencing files, and flags or names for a pin, a full-text hit, a note, semantic closeness, entities, themes and implemented processes. Each recorded retrieval item stores it as `reasons_json`. The UI turns the fields into fixed sentences, so it states no reason that the data does not hold. The map text carries no scores and no reason set; it shows only the referencing files on each file header and the matching notes.
+A reason set records why a symbol was returned: for `repo_map`, its score, the PageRank of its file, the seeds, up to five referencing files, and flags or names for a pin, a full-text hit, a note, semantic closeness, entities, themes and `implements` links. The other tools score by position and fill only the fields that apply. Each recorded retrieval item stores it as `reasons_json`. The UI turns the fields into fixed sentences, so it states no reason that the data does not hold. The map text carries no scores and no reason set; a file header names up to two other files that reference its served symbols, and every note on a shown file or symbol is printed.
 
 ## Related
 
