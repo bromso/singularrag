@@ -46,7 +46,7 @@ The footer is `# N of M symbols shown`. When symbols are cut it adds how many ra
 ## Invariants
 
 - The map prints paths, line numbers, signatures and notes, and reads no body. The cut that keeps bodies, comments and string literals out of a code signature happens in [extraction](extraction.md), so a signature is printed as stored.
-- A schema column's signature includes its default value, a section's signature is its heading line, and a note is free text. These reach the reader as written.
+- A schema column's signature includes its default value, a section's signature is its heading line, and a note is free text. These reach the reader as written. Hazard: a default literal or a trailing Prisma comment in a schema file is therefore handed to an agent, although a code signature would have dropped it.
 - The text carries no score and no reason set. The referrer suffix on a file header is the one thing drawn from `reasons`.
 - The referrer suffix sits on the file header, not on rows, because a suffix per row costs a budget far more symbols. It names two files, strongest first, and leaves out the file itself.
 - Files appear in the order of their best item and rows within a file in line order.

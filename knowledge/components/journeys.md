@@ -46,14 +46,14 @@ The `entities` tool prints all steps of a matched process, with the first link o
 - Applying steps first removes the section's previous steps, so applying twice gives the same steps.
 - A role or system resolves among the section's own entities, preferring the expected type and accepting any. Every role's text is kept in `role_text`, with no `role_id` when unresolved; an unresolved system is dropped.
 - A step with empty text is dropped, and an answer keeps at most `MAX_STEPS` (30).
-- Steps are ordered by the start line of their section and then by their ordinal, without regard to file. `process_steps` renumbers them from 1.
+- Steps are ordered by the start line of their section and then by their ordinal, without regard to file. `process_steps` renumbers them from 1. Hazard: the steps of a process documented in several files interleave by line number, so the numbered order can be wrong while looking authoritative.
 - A step's links start with code that its section mentions: a code symbol in another file whose name is referenced within the section's lines. These are ordered by path and name.
 - Then come symbols that a system of the step names. The system name, lowercased with everything but letters and digits removed, must equal one or more consecutive tokens of the symbol name or file stem. `okta` matches `oktaClient` and does not match `tokta`.
 - A system name under `MIN_SYSTEM_CHARS` (3) matches nothing.
 - System matches are ordered by the number of other files that reference the name, most referenced first, then by path and name.
 - A step has at most `LINK_LIMIT` (3) links, and the count of the rest is kept.
 - Sections, documents, elements and CSS rules are never links. Config keys, tables and columns can be.
-- The code index reads the whole store and applies neither `map.toml` excludes nor the support-file rule of [ranking](ranking.md), so a link can name a test or an excluded file.
+- The code index reads the whole store and applies neither `map.toml` excludes nor the support-file rule of [ranking](ranking.md), so a link can name a test or an excluded file. Hazard: the code shown as implementing a step may be a test of it, or a file the person has excluded from the map.
 - Steps are deleted with their section. A process entity stays while any section mentions it, with or without steps.
 
 ## Related

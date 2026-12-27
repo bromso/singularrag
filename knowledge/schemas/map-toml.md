@@ -74,7 +74,7 @@ People also edit it by hand. It is read by:
 ## Invariants
 
 - A write edits the existing document with `toml_edit`. Keys and tables that singularrag does not own survive, and so does the comment above the first entry of a section. The five owned sections are written afresh, so other comments and unknown keys inside them are lost, even in entries that did not change.
-- The write goes to `map.toml.tmp` and is renamed over the file, so a reader never sees half a file.
+- The write goes to `map.toml.tmp` and is renamed over the file, so a reader never sees half a file. Hazard: every writer uses that one temporary name, so two writers at once can overwrite or rename away each other's temporary file, which loses one write or fails it.
 - `by` is absent or `"agent"`, and `session` and `at` are present exactly when it is `"agent"`.
 - `annotate` never changes a human note.
 - Validation runs when singularrag writes, not when it reads. A file edited by hand is only parsed, and in a named workspace also checked for root names, which makes the engine refuse to work until they are right. A write validates the whole document, so an invalid entry added by hand also makes `annotate` fail. The exception is a removal that finds no note of the agent's: it writes nothing, so the document is not validated and the call succeeds. The target is still checked first: a path that is not an indexed file, or a symbol not defined in it, is an error.

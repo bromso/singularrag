@@ -16,7 +16,7 @@ sources:
   - resource: ui/src/api/client.ts
     title: The only client
 ---
-`singularrag serve` refreshes the index for up to 2 seconds (files left over are counted in `stale_count`), listens on `127.0.0.1` and serves the UI and a JSON API under `/api`. It prints one line to stdout, `http://127.0.0.1:<port>/#token=<token>`, and opens it in a browser. `--port` picks the port (default: any free one) and `--no-open` skips the browser.
+`singularrag serve` refreshes the index for up to 2 seconds (files left over are counted in `stale_count`), listens on `127.0.0.1` and serves the UI and a JSON API under `/api`. It prints one line to stdout, `http://127.0.0.1:<port>/#token=<token>`, and opens it in a browser. `--port` picks the port (default: any free one) and `--no-open` skips the browser. Hazard: nothing indexes the files left over until a file changes or `POST /api/query` runs, so a large fresh workspace is served incomplete, and only `stale_count` says so.
 
 The routes read the index through a read-only connection. Two of them change something: `PUT /api/map` edits `map.toml`, and `POST /api/query` records a retrieval. While the server runs, a file watcher refreshes the index and the engine works the extraction queue.
 

@@ -45,7 +45,7 @@ Decide which files are indexed, skipped, re-indexed or removed, and write the re
 - The indexer takes no lock. A caller holds the `indexer_lock` row around a refresh, as `Engine::refresh` does, so two processes do not write the same file rows at once.
 - A skipped file has a `files` row with a `skipped_reason` and no symbols. The reasons are `denylisted`, `outside-root`, `too-large` (over `MAX_FILE_BYTES`, 1 MiB, or for a document over `DOC_MAX_BYTES`, 256 KiB), `lockfile`, `unsupported-language`, `binary`, `not-utf8`, `minified`, `secret-like content`, `parse-error` and `unreadable`.
 - The secret check runs before any parser and skips the whole file, so no part of a secret-like file reaches a table.
-- An `Error::Io` or `Error::Tags` while indexing one file becomes a skip row for that file. Any other error fails the refresh, and so does an error from the walk itself.
+- An `Error::Io` or `Error::Tags` while indexing one file becomes a skip row for that file. Any other error fails the refresh, and so does an error from the walk itself. Hazard: one directory that cannot be read fails every refresh of the workspace, and with it the calls that refresh first, where one unreadable file is only skipped.
 - Schema files among the walked entries are processed before all other entries, because the table vocabulary that code is read against comes from them.
 - Vanished and newly ignored files are removed after the schema files and before the vocabulary is loaded, so a removed schema file's aliases do not reach the code pass.
 - An indexed file is stamped in `files.vocab`: a schema file with the hash of the empty vocabulary, code and documents with the hash of the loaded one. A skipped file has no stamp.

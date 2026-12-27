@@ -41,9 +41,9 @@ A walk file has an optional `budget` and a list of `[[walk]]` entries. Each has 
 | `connection` from a `path::name` symbol | the symbol's blast radius | any gold key's file is the start's file or lies within `hops` |
 | `change` | apply the patch, index, read the changed list | every gold key is in the list |
 
-A process walk's `query` is not used by the grader. Among the processes that cite a gold section, one must have a step with the `role` (trimmed, ignoring case), a step containing `step_text` (ignoring case) and a step linked to the `implemented_by` key, for whichever of the three the walk names; different steps can satisfy them.
+A process walk's `query` is not used by the grader. Among the processes that cite a gold section, one must have a step with the `role` (trimmed, ignoring case), a step containing `step_text` (ignoring case) and a step linked to the `implemented_by` key, for whichever of the three the walk names; different steps can satisfy them. Hazard: a pass therefore does not show that one step has the role, the text and the link together, nor that the `query` would lead a person to the process.
 
-An entity start matches by normalised name alone. Hop 1 reads the start's mentions and its relations, hop 2 the mentions and relations of the entities at the other end, up to `hops`, which defaults to 2. A symbol start is graded by file, not by symbol name, and `hops` is capped at `MAX_DEPTH` (3).
+An entity start matches by normalised name alone. Hop 1 reads the start's mentions and its relations, hop 2 the mentions and relations of the entities at the other end, up to `hops`, which defaults to 2. A symbol start is graded by file, not by symbol name, and `hops` is capped at `MAX_DEPTH` (3). Hazard: a symbol start passes when any file of a gold key is reached, even if the gold symbol itself has no connection to the start.
 
 A locate walk's budget is the walk's own `budget`, else `--budget`, else the file's `budget`, else 1024, clamped to the map's limits.
 
@@ -60,7 +60,7 @@ The report is one row per walk (`id`, `kind`, `pass`, then what was reached on a
 
 ## Invariants
 
-- A walk grades what the view receives, caps included: 30 steps a process, 3 code links a step, `MAX_FILES` (200) files of blast radius and `MAX_CHANGED` (50) changed symbols.
+- A walk grades what the view receives, caps included: 30 steps a process, 3 code links a step, `MAX_FILES` (200) files of blast radius and `MAX_CHANGED` (50) changed symbols. Hazard: a process walk fails when its answer is stored but lies past the 30th step or the third link, which reads like a missing extraction.
 - `--no-models` changes locate walks only. Process, connection and change walks make no model call, and no walk triggers extraction.
 - A change walk never grades over a dirty tree: a revert that leaves a path behind aborts the run with an error.
 - Change walks run on a pinned clone, never on a working repository. The command enforces a clean toplevel, not which checkout it is.
