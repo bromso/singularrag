@@ -137,7 +137,7 @@ const fitsOneLine = (description: string) => !description.includes("\n") && desc
 const isStamp = (v: unknown) =>
   typeof v === "object" && v !== null && !Array.isArray(v) && isText((v as any).by) && isoDate((v as any).at) !== null;
 
-function checkStructure(c: Concept, errors: Finding[]) {
+function checkStructure(c: Concept, now: Date, errors: Finding[]) {
   const f = (code: string, message: string) => errors.push({ code, file: c.file, message });
   for (const k of ["type", "title", "description", "status"]) {
     const v = c.fm[k];
@@ -161,6 +161,12 @@ function checkStructure(c: Concept, errors: Finding[]) {
   else {
     if (status === "stable" && !isStamp(c.fm.generated) && !verified?.length) f("E4", "a stable concept needs at least one verified entry");
     for (const v of verified ?? []) if (!isStamp(v)) f("E4", "each verified entry needs `by` and an ISO date `at`");
+  }
+  // A future date would keep the concept fresh whatever changes. The day of slack covers time zones.
+  const stamps = [c.fm.generated, ...(Array.isArray(verified) ? verified : [])].filter(isStamp);
+  for (const v of stamps) {
+    const at = isoDate((v as any).at)!;
+    if (Date.parse(at) - now.getTime() > DAY_MS) f("E4", `\`at: ${at}\` is in the future`);
   }
   if (c.fm.resource === undefined) {
     if (NEEDS_RESOURCE.has(type)) f("E5", `a ${type} needs a \`resource\` path`);
@@ -243,11 +249,14 @@ function checkPaths(c: Concept, repoRoot: string, bundleDir: string, errors: Fin
 
 const DAY_MS = 86_400_000;
 
+/** The environment without `GIT_*`: git is addressed by `cwd`, not by what a hook's `GIT_DIR` points at. */
+const gitEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+
 /** The output of a git command, or null when git fails. */
 function git(repoRoot: string, args: string[]): string | null {
   try {
     const flags = ["--no-optional-locks", "--literal-pathspecs"];
-    const r = Bun.spawnSync(["git", ...flags, ...args], { cwd: repoRoot, stdout: "pipe", stderr: "pipe" });
+    const r = Bun.spawnSync(["git", ...flags, ...args], { cwd: repoRoot, env: gitEnv(), stdout: "pipe", stderr: "pipe" });
     return r.exitCode === 0 ? r.stdout.toString() : null;
   } catch {
     return null; // no git to run
@@ -314,6 +323,8 @@ async function checkStale(
       change = { day: iso.slice(0, 10), instant: Date.parse(iso) };
       what = `changed in a commit dated ${newest.length === 10 ? change.day : iso},`;
     }
+    // Any entry that covers the change will do, not only the newest: a date-only entry can cover a commit
+    // that a later instant on the same day does not.
     if (dates.some((at) => covers(at, change))) continue;
     const message = `stale: \`${p}\` ${what} after the last verification (${newest}); ${wayOut}, or set \`status: draft\``;
     errors.push({ code: "E9", file: c.file, message });
@@ -473,6 +484,7 @@ export async function lint(bundleDir: string, repoRoot: string, opts: LintOption
   const concepts: Concept[] = [];
   // Directories holding a concept that cannot be listed: their index would silently drop it.
   const unlisted = new Set<string>();
+  const now = opts.now ?? new Date();
   for (const file of conceptFiles(bundleDir)) {
     const { concept, error } = readConcept(bundleDir, file);
     if (!KEBAB_FILE.test(posix.basename(file))) errors.push({ code: "E2", file, message: "file names are kebab-case" });
@@ -480,11 +492,10 @@ export async function lint(bundleDir: string, repoRoot: string, opts: LintOption
     if (!concept || !listable(concept)) unlisted.add(file.split("/")[0]);
     if (concept) {
       concepts.push(concept);
-      checkStructure(concept, errors);
+      checkStructure(concept, now, errors);
     }
   }
   for (const c of concepts) checkPaths(c, repoRoot, bundleDir, errors);
-  const now = opts.now ?? new Date();
   const gitDate = opts.gitDate ?? ((p: string) => gitLastCommit(repoRoot, p));
   const gitDirty = opts.gitDirty ?? ((p: string) => gitHasChanges(repoRoot, p));
   const gitFirst = opts.gitFirst ?? opts.gitDate ?? ((p: string) => gitFirstCommit(repoRoot, p));

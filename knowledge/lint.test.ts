@@ -614,9 +614,18 @@ describe("log", () => {
   });
 });
 
+/**
+ * No inherited `GIT_*` and no developer config. Every git call in these tests takes it: under a git hook,
+ * `GIT_DIR` would otherwise send the fixture's commits to the real branch.
+ */
+function hermeticEnv() {
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+  return { ...inherited, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+}
+
 /** A repository over the fixture, independent of the developer's git config; `commit` dates author and committer. */
 function gitRepo(dir: string) {
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const env = hermeticEnv();
   const git = (args: string[], date?: string) => {
     const dated = date ? { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : {};
     const fixed = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
@@ -682,7 +691,7 @@ describe("staleness", () => {
       expect((await real()).errors).toEqual([]);
     }
     edit(ENGINE, (s) => s.replace(/status: \w+/, "status: stable").replace("at: 2026-10-30 }", "at: 2026-10-30 }\n  - { by: human:jonas, at: 2026-11-02 }"));
-    expect((await real()).errors).toEqual([]);
+    expect((await real("2026-11-05T12:00:00Z")).errors).toEqual([]);
   });
 
   test("a generated concept is verified by generated.at", async () => {
@@ -690,9 +699,9 @@ describe("staleness", () => {
     change("changed");
     g.commit("2026-11-01T10:00:00Z");
     edit(ENGINE, (s) => s.replace("status: stable", "status: stable\ngenerated: { by: process:test, at: 2026-11-01T11:00:00Z }"));
-    expect((await real()).errors).toEqual([]);
+    expect((await real("2026-11-05T12:00:00Z")).errors).toEqual([]);
     edit(ENGINE, (s) => s.replace("at: 2026-11-01T11:00:00Z", "at: 2026-10-31T11:00:00Z").replace("at: 2026-10-30 }", "at: 2026-12-01 }"));
-    const r = await real();
+    const r = await real("2026-12-05T12:00:00Z");
     expect(pairs(r)).toEqual([["E9", ENGINE]]);
     expect(r.errors[0].message).toContain("regenerate");
   });
@@ -729,7 +738,47 @@ describe("staleness", () => {
     gitRepo(root);
     change("dirty");
     verify("2026-11-05");
-    expect((await real("2026-11-05T12:00:00Z")).errors).toEqual([]);
+    const noon = new Date(2026, 10, 5, 12, 0); // local parts: "today" is this machine's day
+    expect((await lint(bundle, root, { now: noon })).errors).toEqual([]);
+  });
+
+  test("today is the local day, not the UTC one", async () => {
+    const zone = process.env.TZ;
+    process.env.TZ = "Pacific/Auckland"; // `bun test` defaults to UTC, where the two never differ
+    try {
+      const early = new Date(2026, 10, 5, 0, 30);
+      expect(early.toISOString().slice(0, 10)).toBe("2026-11-04");
+      const dirty = () => run({ gitDirty: async () => true, now: early });
+      verify("2026-11-05");
+      expect((await dirty()).errors).toEqual([]);
+      edit(ENGINE, (s) => s.replace("at: 2026-11-05", "at: 2026-11-04"));
+      const r = await dirty();
+      expect(pairs(r)).toEqual([["E9", ENGINE]]);
+      expect(r.errors[0].message).toContain("counted as changed today (2026-11-05)");
+    } finally {
+      process.env.TZ = zone ?? "Etc/UTC";
+    }
+  });
+
+  test("inherited GIT_ variables do not redirect the helper or the lint", async () => {
+    const before = process.env.GIT_DIR;
+    const bogus = join(root, "bogus-git-dir");
+    process.env.GIT_DIR = bogus;
+    try {
+      const g = gitRepo(root);
+      change("changed");
+      g.commit("2026-11-01T10:00:00Z");
+      expect(existsSync(bogus)).toBe(false);
+      const r = await real("2026-11-05T12:00:00Z");
+      expect(pairs(r)).toEqual([["E9", ENGINE]]);
+      expect(r.warnings.filter((w) => w.code === "W7")).toEqual([]);
+      expect(await gitFirstCommit(root, "src/engine.rs")).toStartWith("2026-10-01");
+      change("dirty");
+      expect(await gitHasChanges(root, "src/engine.rs")).toBe(true);
+    } finally {
+      if (before === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = before;
+    }
   });
 
   test("the dirty check is injectable", async () => {
@@ -748,8 +797,17 @@ describe("staleness", () => {
     const expected = [{ code: "W7", file: ".", message: "no git history: staleness was not checked" }];
     expect(await w7()).toEqual(expected);
     expect((await run()).warnings.filter((w) => w.code === "W7")).toEqual([]);
-    execFileSync("git", ["init", "-q"], { cwd: root });
-    expect(await w7()).toEqual(expected); // a repository without a commit
+    const before = process.env.GIT_DIR;
+    const bogus = join(root, "bogus-git-dir");
+    process.env.GIT_DIR = bogus;
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: root, env: hermeticEnv() });
+      expect(existsSync(bogus)).toBe(false);
+      expect(await w7()).toEqual(expected); // a repository without a commit
+    } finally {
+      if (before === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = before;
+    }
   });
 
   test("a draft without verified ages from its first commit for W3", async () => {
@@ -762,5 +820,26 @@ describe("staleness", () => {
     expect(r.warnings.filter((w) => w.code === "W3").map((w) => w.file).sort()).toEqual([
       "decisions/engine-in-rust.md", "interfaces/engine-run.md", "runbooks/run-it.md", "schemas/run-shape.md", "terms/run.md",
     ]);
+  });
+});
+
+describe("future dates", () => {
+  const now = new Date("2026-10-30T12:00:00Z");
+  const stamped = (at: string) => `status: draft\nverified:\n  - { by: human:jonas, at: ${at} }`;
+
+  test("a verification more than a day ahead of now is E4", async () => {
+    edit("terms/run.md", (s) => s.replace("status: draft", stamped("2026-11-01")));
+    edit("runbooks/run-it.md", (s) => s.replace("status: draft", stamped("2026-10-31T12:00:01Z")));
+    edit("components/engine.md", (s) => s.replace("status: stable", "status: stable\ngenerated: { by: process:test, at: 2026-11-01T00:00:00Z }"));
+    const r = await run({ now });
+    expect(pairs(r)).toEqual([["E4", "components/engine.md"], ["E4", "runbooks/run-it.md"], ["E4", "terms/run.md"]]);
+    for (const e of r.errors) expect(e.message).toContain("is in the future");
+  });
+
+  test("up to a day ahead passes, for time zones", async () => {
+    edit("terms/run.md", (s) => s.replace("status: draft", stamped("2026-10-31")));
+    edit("runbooks/run-it.md", (s) => s.replace("status: draft", stamped("2026-10-31T12:00:00Z")));
+    edit("components/engine.md", (s) => s.replace("status: stable", "status: stable\ngenerated: { by: process:test, at: 2026-10-31T00:00:00Z }"));
+    expect((await run({ now })).errors).toEqual([]);
   });
 });
