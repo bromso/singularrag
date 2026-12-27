@@ -8,6 +8,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the bundle lint reads git history to find stale concepts
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
@@ -18,6 +20,11 @@ jobs:
           bun run typecheck
           bun test
           bun run build
+      # A later task runs this lint after the cargo build, with --with-binary target/debug/singularrag.
+      - name: Knowledge bundle
+        run: |
+          bun test knowledge/
+          bun knowledge/lint.ts --check
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
