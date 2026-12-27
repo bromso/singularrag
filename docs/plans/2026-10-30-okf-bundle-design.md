@@ -57,6 +57,8 @@ Six closed values, Title Case. Adding a type means editing the lint's list in th
 
 ## 3. Frontmatter schema
 
+*Amended 2026-12-27 (final review).* `description` is at most 160 characters, 160 included. `verified` is required for `stable` except on `interfaces/cli.md`, the one generated concept.
+
 | key | required | value | the question it answers |
 |---|---|---|---|
 | `type` | yes | one of the six | which kind of knowledge is this |
@@ -100,6 +102,8 @@ No H1 in the body; `title` is the H1. `## Related` lists links to the concept's 
 
 ## 5. Not in the bundle
 
+*Amended 2026-12-27 (final review).* The living statement of the bundle's rules is `knowledge/runbooks/maintain-the-bundle.md`; this design remains history.
+
 | content | where it lives | why |
 |---|---|---|
 | Dated specs and plans | `docs/superpowers/specs/`, `docs/superpowers/plans/`, frozen; cited by `sources` | history, not current truth; the Decision concepts carry what still binds |
@@ -118,6 +122,8 @@ No H1 in the body; `title` is the H1. `## Related` lists links to the concept's 
 
 *Amended 2026-12-27 (Task 5).* E10 and W6 to W8 added; the errors and the staleness rule restated as the lint applies them.
 
+*Amended 2026-12-27 (final review).* New rules: a shallow clone skips the staleness check with W7, as no history does; a `resource` or `sources` path that exists but is not tracked by git is error 5; a file that is not Markdown, the bundle's own tooling at its root aside, and a `log.md` or `index.md` where none belongs, are error 2; a required section with nothing in it is error 7. Error 8 on `log.md`: its entries are newest first and carry real dates.
+
 **Command.** `bun knowledge/lint.ts` reads every `.md` under `knowledge/`, exits 1 on any error, prints warnings without failing. `--fix` rewrites every `index.md` from frontmatter. `--check` is `--fix` without writing and fails when a regenerated index would differ. `--with-binary <path>` additionally regenerates `interfaces/cli.md` in memory and fails if the committed file differs. No dependencies: frontmatter is parsed with `Bun.YAML` (Bun 1.4). Tests: `bun test knowledge/` over `knowledge/__fixtures__/`: one conformant bundle, one bundle per error class below, each test asserting the error code and the file it names.
 
 **Errors** (conformance failures; CI red):
@@ -135,11 +141,15 @@ No H1 in the body; `title` is the H1. `## Related` lists links to the concept's 
 
 **Warnings:** a tag used by one concept; a concept no other concept links to (root index excluded); a `draft` older than 90 days by its newest `verified` or, absent that, its first git commit; a body over 400 lines; a Component whose `## Related` is empty; a reference-style link, which is not checked (W6); no git history, so staleness was not checked (W7); `interfaces/cli.md` linted without `--with-binary`, so not compared (W8).
 
+*Amended 2026-12-27 (final review).* There is no separate job. `bun test knowledge/` runs early in the existing `build` job, and the lint runs once, after the cargo build, as `bun knowledge/lint.ts --check --with-binary target/debug/singularrag`. A cargo failure therefore hides the lint's results.
+
 **CI.** A `knowledge` job in the existing GitHub Actions workflow: checkout with `fetch-depth: 0`, `bun test knowledge/`, `bun knowledge/lint.ts --check`. The Rust job gains one step after its build: `bun knowledge/lint.ts --check --with-binary target/debug/singularrag`.
 
 **What a conformance failure means.** Any error above. Warnings never block. A PR that changes code under a `stable` concept's `resource` or sources must touch that concept (re-verify or draft) in the same PR; that is the whole discipline.
 
 ## 7. Seed concepts, in writing order
+
+*Amended 2026-12-27 (final review).* How a concept is added, promoted and demoted is stated in `knowledge/runbooks/maintain-the-bundle.md`; this section remains the plan of the first wave.
 
 1. `components/indexer.md` (`crates/singularrag-core/src/index.rs`): walk, schema-then-code phases, the per-file vocabulary stamp, deadlines, the advisory lock.
 2. `components/store.md` (`crates/singularrag-core/src/store/mod.rs`): SQLite, `schema_version` and the rebuild, the three caches and `cache_version`.
@@ -183,6 +193,8 @@ Every first-wave concept is written `status: draft`, verified against the code b
 - Whether the UI views deserve Interface concepts in wave one. Proposed: wave two; the walks already define what the views must show.
 
 ## 9. Testing
+
+*Amended 2026-12-27 (final review).* The deliberately failing PR is replaced by a local proof, recorded during execution: a broken heading in a concept fails `bun knowledge/lint.ts --check` with E7, and restoring it passes. The owner's rule is that CI is not used to find out whether something works. To be confirmed by the owner.
 
 The lint's fixture tests (one per error class, the conformant bundle, `--fix` idempotence, `--check` on a drifted index, the staleness check against a fixture repository with two commits); `gen-cli.ts` against a fake `--help`; the CI job itself proven by one deliberately failing PR before the branch merges. The concepts are verified by reading, not by tests: each is checked against its `resource` by Jonas before promotion.
 

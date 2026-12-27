@@ -1,5 +1,6 @@
 # Log
 
+- 2026-12-27 added the maintenance runbook; entry points state that the first wave is draft; hazards marked; lint: shallow clones, untracked paths, non-Markdown files, empty sections
 - 2026-12-27 first wave complete: 30 concepts, all draft; walks, three runbooks, three decisions; links closed
 - 2026-12-27 added the MCP tools, the HTTP API, map.toml, workspace.toml and the generated CLI reference
 - 2026-12-27 added ranking, map, the knowledge layer and journeys
