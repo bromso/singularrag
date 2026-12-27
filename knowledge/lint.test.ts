@@ -44,9 +44,7 @@ describe("structure", () => {
     edit("terms/run.md", (s) => s.replace(/^---\n[\s\S]*?\n---\n/, ""));
     edit("runbooks/run-it.md", (s) => s.replace("description: How to run the fixture\n", ""));
     const r = await run();
-    expect(pairs(r)).toEqual([
-      ["E1", "runbooks/run-it.md"], ["E1", "terms/run.md"], ["E8", "runbooks/index.md"], ["E8", "terms/index.md"],
-    ]);
+    expect(pairs(r)).toEqual([["E1", "runbooks/run-it.md"], ["E1", "terms/run.md"]]);
   });
 
   test("a type outside the set, a type in the wrong directory, and a concept outside the directories are E2", async () => {
@@ -61,9 +59,7 @@ describe("structure", () => {
   test("a long or multi-line description is E3", async () => {
     edit("terms/run.md", (s) => s.replace("description: One execution of the engine", `description: ${"x".repeat(161)}`));
     edit("runbooks/run-it.md", (s) => s.replace("description: How to run the fixture", "description: |\n  two\n  lines"));
-    expect(pairs(await run())).toEqual([
-      ["E3", "runbooks/run-it.md"], ["E3", "terms/run.md"], ["E8", "runbooks/index.md"], ["E8", "terms/index.md"],
-    ]);
+    expect(pairs(await run())).toEqual([["E3", "runbooks/run-it.md"], ["E3", "terms/run.md"]]);
   });
 
   test("a stable concept without verified, or a malformed verified entry, is E4", async () => {
@@ -150,7 +146,7 @@ describe("values", () => {
     expect(splitFrontmatter("---\n---\n").error).toBe("frontmatter is not a mapping");
     expect(splitFrontmatter("---\ntype: Term\n---")).toEqual({ fm: { type: "Term" }, body: "" });
     edit("terms/run.md", () => "---\n---\n");
-    expect(pairs(await run())).toEqual([["E1", "terms/run.md"], ["E8", "terms/index.md"]]);
+    expect(pairs(await run())).toEqual([["E1", "terms/run.md"]]);
   });
 
   test("a one-line block scalar description passes", async () => {
@@ -165,7 +161,7 @@ describe("values", () => {
     edit("terms/run.md", (s) => s.replace("description: One execution of the engine", `description: ${"x".repeat(160)}`));
     edit("runbooks/run-it.md", (s) => s.replace("description: How to run the fixture", `description: ${"x".repeat(161)}`));
     const r = await run();
-    expect(pairs(r)).toEqual([["E3", "runbooks/run-it.md"], ["E8", "runbooks/index.md"], ["E8", "terms/index.md"]]);
+    expect(pairs(r)).toEqual([["E3", "runbooks/run-it.md"], ["E8", "terms/index.md"]]);
     expect(r.errors.find((e) => e.code === "E3")!.message).toContain("at most 160 characters");
   });
 
@@ -179,7 +175,6 @@ describe("values", () => {
     expect(pairs(r)).toEqual([
       ["E1", "components/engine.md"], ["E1", "interfaces/engine-run.md"], ["E1", "runbooks/run-it.md"],
       ["E1", "schemas/run-shape.md"], ["E1", "terms/run.md"],
-      ["E8", "components/index.md"], ["E8", "schemas/index.md"],
     ]);
     for (const e of r.errors) expect(e.message).not.toContain("``");
   });
@@ -483,12 +478,13 @@ describe("indexes", () => {
     expect(existsSync(join(bundle, "index.md"))).toBe(false);
   });
 
-  test("--fix keeps the root header byte for byte", async () => {
+  test("--fix keeps the root header's text and writes LF throughout", async () => {
     // A mention of the marker inside a line is header prose, not the marker line.
     const header = `---\r\nokf_version: "0.2"\r\n---\r\n# Mine  \r\n\r\nThe listing follows \`${GENERATED_MARK}\`.\n\n\n${GENERATED_MARK}`;
     writeFileSync(join(bundle, "index.md"), header + "\n\nold listing\n");
     expect((await main(["--fix"], bundle, root)).code).toBe(0);
-    expect(read("index.md").startsWith(header + "\n\n# Directories\n\n* [Components](components/)")).toBe(true);
+    expect(read("index.md").startsWith(header.replaceAll("\r\n", "\n") + "\n\n# Directories\n\n* [Components](components/)")).toBe(true);
+    expect(read("index.md")).not.toContain("\r");
     expect(read("index.md")).not.toContain("old listing");
   });
 
@@ -519,6 +515,66 @@ describe("indexes", () => {
     const after = await main(["--check"], bundle, root);
     expect(after.code).toBe(0);
     expect(after.lines.at(-1)).toContain("0 errors");
+  });
+
+  test("an unlistable concept neither flags nor rewrites its directory's index", async () => {
+    const committed = read("terms/index.md");
+    const good = read("terms/run.md");
+    const broken = [
+      good.replace("description: One execution of the engine", `description: ${"x".repeat(161)}`),
+      good.replace("title: Run\n", ""),
+      good.replace("title: Run", "title: [unclosed"),
+      "no frontmatter\n",
+    ];
+    for (const source of broken) {
+      writeFileSync(join(bundle, "terms", "run.md"), source);
+      expect((await run()).errors.map((e) => e.file)).toEqual(["terms/run.md"]);
+      const fix = await main(["--fix"], bundle, root);
+      expect(fix.code).toBe(1);
+      expect(fix.lines.filter((l) => l.startsWith("wrote "))).toEqual([]);
+      expect(read("terms/index.md")).toBe(committed);
+    }
+    // Repaired with a new description, the index is really stale.
+    writeFileSync(join(bundle, "terms", "run.md"), good.replace("One execution of the engine", "One run"));
+    expect(pairs(await run())).toEqual([["E8", "terms/index.md"]]);
+  });
+
+  test("a marker inside a fence is header text, and two markers are E8 that --fix leaves alone", async () => {
+    const header = `# Mine\r\n\r\n\`\`\`md\r\n${GENERATED_MARK}\r\n\`\`\`\r\n\r\n${GENERATED_MARK}`;
+    writeFileSync(join(bundle, "index.md"), header + "\nold\n");
+    expect((await main(["--fix"], bundle, root)).code).toBe(0);
+    expect(read("index.md").startsWith(header.replaceAll("\r\n", "\n") + "\n\n# Directories\n")).toBe(true);
+
+    const twice = read("index.md") + GENERATED_MARK + "\n";
+    writeFileSync(join(bundle, "index.md"), twice);
+    const r = await run();
+    expect(pairs(r)).toEqual([["E8", "index.md"]]);
+    expect(r.errors[0].message).toBe("the root index has more than one generated marker");
+    expect((await main(["--fix"], bundle, root)).code).toBe(1);
+    expect(read("index.md")).toBe(twice);
+  });
+
+  test("CRLF indexes are not stale", async () => {
+    for (const rel of ["index.md", "terms/index.md"]) edit(rel, (s) => s.replaceAll("\n", "\r\n"));
+    expect((await run()).errors).toEqual([]);
+    expect((await main(["--fix"], bundle, root)).lines.filter((l) => l.startsWith("wrote "))).toEqual([]);
+  });
+
+  test("index link targets are percent-encoded and resolve back to the file", async () => {
+    term("odd name (1) 100%", "Odd");
+    const target = /\[Odd\]\(([^)]*)\)/.exec(await listing("terms"))![1];
+    expect(target).toBe("odd%20name%20%281%29%20100%25.md");
+    expect(resolveLink("terms/index.md", target)).toBe("terms/odd name (1) 100%.md");
+  });
+
+  test("a concept file name that is not kebab-case is E2", async () => {
+    const names = ["Upper", "under_score", "double--dash", "-lead", "trail-", "with space"];
+    for (const n of names) term(n, n.replace(/\W/g, "x"));
+    term("good-2-name", "Good");
+    const r = await run();
+    const e2 = r.errors.filter((e) => e.code === "E2");
+    expect(e2.map((e) => e.file).sort()).toEqual(names.map((n) => `terms/${n}.md`).sort());
+    for (const e of e2) expect(e.message).toBe("file names are kebab-case");
   });
 
   test("a bad argument to main is exit 2", async () => {

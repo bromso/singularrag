@@ -11,7 +11,7 @@ export type Concept = {
   dir: string; // first path segment
   fm: Record<string, unknown>;
   body: string;
-  prose: string; // the body without fenced code blocks
+  prose: string; // the body with fenced code blocks blanked
   headings: string[]; // "## X" lines, verbatim
   links: string[]; // relative link targets as written
 };
@@ -39,6 +39,7 @@ const STATUSES = new Set(["draft", "stable", "deprecated"]);
 const RESERVED = new Set(["index.md", "log.md"]);
 const IGNORED_DIRS = new Set(["__fixtures__", "node_modules"]);
 export const DESCRIPTION_MAX = 160;
+const KEBAB_FILE = /^[a-z0-9]+(-[a-z0-9]+)*\.md$/;
 
 /** Every bundle-relative .md path except reserved names and ignored trees, sorted. */
 export function conceptFiles(bundleDir: string): string[] {
@@ -70,19 +71,21 @@ export function splitFrontmatter(source: string): { fm: Record<string, unknown> 
   }
 }
 
-/** The body without its fenced code blocks: what is inside a fence is not a heading or a link. */
+/** The body with its fenced code blocks blanked: what is inside a fence is not a heading or a link. */
 function stripFences(body: string): string {
   let open: string | null = null;
   const out: string[] = [];
   for (const line of body.split("\n")) {
     const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    let fenced = true;
     if (open) {
       if (m && m[1].startsWith(open) && m[2].trim() === "") open = null;
     } else if (m && !(m[1][0] === "`" && m[2].includes("`"))) {
       open = m[1];
     } else {
-      out.push(line);
+      fenced = false;
     }
+    out.push(fenced ? "" : line);
   }
   return out.join("\n");
 }
@@ -274,8 +277,6 @@ function checkWarnings(concepts: Concept[], now: Date, warnings: Finding[]) {
 }
 
 export const GENERATED_MARK = "<!-- generated -->";
-// The marker on a line of its own; a header may mention it in prose.
-const MARK_LINE = new RegExp(`^${GENERATED_MARK}[ \\t\\r]*$`, "m");
 const DEFAULT_HEADER = `---\nokf_version: "0.2"\n---\n# Knowledge\n\n${GENERATED_MARK}`;
 
 /** Directory to its index heading and one-line description. */
@@ -291,13 +292,25 @@ export const DIR_TITLES: Record<string, [string, string]> = {
 /** Code point order, which is UTF-8 byte order: the same on every machine, unlike `localeCompare`. */
 const byCodePoint = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b));
 
-const readIfExists = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : null);
+/** A file with LF line endings, so a CRLF checkout is not stale; null when it does not exist. */
+const readIfExists = (path: string) => (existsSync(path) ? readFileSync(path, "utf8").replaceAll("\r\n", "\n") : null);
 
-/** The root index up to and including its marker line, or null when it has none. */
+/** The lines that are the marker, outside fenced code; a header may mention it in prose or show it in a fence. */
+const markerLines = (content: string) =>
+  stripFences(content).split("\n").flatMap((line, i) => (line.trimEnd() === GENERATED_MARK ? [i] : []));
+
+/** The root index up to and including its marker line, or null unless it has exactly one. */
 function rootHeader(content: string | null): string | null {
-  const m = content === null ? null : MARK_LINE.exec(content);
-  return m ? content!.slice(0, m.index + m[0].length) : null;
+  const at = content === null ? [] : markerLines(content);
+  return at.length === 1 ? content!.split("\n").slice(0, at[0] + 1).join("\n") : null;
 }
+
+/** A relative path as a link target: only what would end or split the link is encoded. */
+const linkTarget = (path: string) =>
+  path.replace(/[ \t()<>%#?]/g, (ch) => `%${ch.charCodeAt(0).toString(16).padStart(2, "0").toUpperCase()}`);
+
+/** Whether a concept's title and description can make an index entry. */
+const listable = (c: Concept) => isText(c.fm.title) && isText(c.fm.description) && fitsOneLine(c.fm.description);
 
 /** Bundle-relative path to full content of every index. A concept without a sound title and description is left out. */
 export function generateIndexes(bundleDir: string, concepts: Concept[]): Map<string, string> {
@@ -305,10 +318,10 @@ export function generateIndexes(bundleDir: string, concepts: Concept[]): Map<str
   for (const dir of DIRS) {
     const [heading, description] = DIR_TITLES[dir];
     const entries = concepts
-      .filter((c) => c.dir === dir && isText(c.fm.title) && isText(c.fm.description) && fitsOneLine(c.fm.description))
+      .filter((c) => c.dir === dir && listable(c))
       .map((c) => ({ c, title: (c.fm.title as string).replace(/\s*[\r\n]+\s*/g, " ").trim() }))
       .sort((a, b) => byCodePoint(a.title.toLowerCase(), b.title.toLowerCase()) || byCodePoint(a.c.file, b.c.file))
-      .map(({ c, title }) => `* [${title.replace(/[\\[\]]/g, "\\$&")}](${posix.relative(dir, c.file)}) - ${c.fm.description}\n`);
+      .map(({ c, title }) => `* [${title.replace(/[\\[\]]/g, "\\$&")}](${linkTarget(posix.relative(dir, c.file))}) - ${c.fm.description}\n`);
     out.set(`${dir}/index.md`, `# ${heading}\n\n${description}\n${entries.length ? "\n" : ""}${entries.join("")}`);
   }
   const header = rootHeader(readIfExists(join(bundleDir, "index.md"))) ?? DEFAULT_HEADER;
@@ -321,7 +334,8 @@ function checkIndexes(bundleDir: string, indexes: Map<string, string>, errors: F
   for (const [file, want] of indexes) {
     const have = readIfExists(join(bundleDir, file));
     const f = (message: string) => errors.push({ code: "E8", file, message });
-    if (file === "index.md" && rootHeader(have) === null) {
+    if (file === "index.md" && have !== null && markerLines(have).length > 1) f("the root index has more than one generated marker");
+    else if (file === "index.md" && rootHeader(have) === null) {
       const todo = `a hand-written header and a \`${GENERATED_MARK}\` line after it`;
       f(have === null ? `the root index.md is missing; create it with ${todo}` : `the root index.md needs ${todo}`);
     } else if (have === null) f("index.md is missing; run `bun knowledge/lint.ts --fix`");
@@ -363,9 +377,13 @@ export async function lint(bundleDir: string, repoRoot: string, opts: LintOption
   const errors: Finding[] = [];
   const warnings: Finding[] = [];
   const concepts: Concept[] = [];
+  // Directories holding a concept that cannot be listed: their index would silently drop it.
+  const unlisted = new Set<string>();
   for (const file of conceptFiles(bundleDir)) {
     const { concept, error } = readConcept(bundleDir, file);
+    if (!KEBAB_FILE.test(posix.basename(file))) errors.push({ code: "E2", file, message: "file names are kebab-case" });
     if (error) errors.push(error);
+    if (!concept || !listable(concept)) unlisted.add(file.split("/")[0]);
     if (concept) {
       concepts.push(concept);
       checkStructure(concept, errors);
@@ -374,6 +392,8 @@ export async function lint(bundleDir: string, repoRoot: string, opts: LintOption
   for (const c of concepts) checkPaths(c, repoRoot, bundleDir, errors);
   checkWarnings(concepts, opts.now ?? new Date(), warnings);
   const indexes = generateIndexes(bundleDir, concepts);
+  // Neither compared nor written: the concept's own error keeps the lint red.
+  for (const dir of unlisted) indexes.delete(`${dir}/index.md`);
   checkIndexes(bundleDir, indexes, errors);
   checkLog(bundleDir, errors);
   // Task 4: staleness; Task 5: generated CLI reference.
