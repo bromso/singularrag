@@ -63,7 +63,7 @@ The [indexer](../components/indexer.md) walks each root with that root's ignore 
 - Renaming a root changes every path under it, so the next refresh removes the old files and indexes them anew. Answers in the extraction cache are keyed by content and are reused.
 - `git_head` is kept per root, and the header line of a named workspace lists each root's commit or `none`.
 - `changed` compares only roots that hold a `.git` entry.
-- The workspace is the `--repo` directory, by default the current one. No parent directory is searched.
+- The workspace is the `--repo` directory, by default the current one; the read hook defaults to the `cwd` in its input instead. No parent directory is searched.
 
 ## Related
 

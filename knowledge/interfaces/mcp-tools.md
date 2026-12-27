@@ -19,35 +19,35 @@ sources:
   - resource: docs/superpowers/specs/2026-10-12-singularrag-walks-design.md#1-product-statement
     title: The ruling that freezes the tools
 ---
-`singularrag mcp` serves the index of one workspace to a coding agent over stdio with six tools: `repo_map`, `find_symbol`, `trace_path`, `changed`, `entities` and `annotate`. Each answer is one block of plain text whose first line states how fresh the index is.
+`singularrag mcp` serves the index of one workspace to a coding agent over stdio with six tools: `repo_map`, `find_symbol`, `trace_path`, `changed`, `entities` and `annotate`. Each successful answer is one block of plain text whose first line states how fresh the index is.
 
 The tools, the hook and `init` are frozen: they keep working and keep their tests, and take bug fixes but no features.
 
 ## Contract
 
-Every call refreshes the index first, within a budget of 2 seconds. A failure is a tool result marked as an error, with the message as its text, and the server stays up. stdout carries only the protocol and logs go to stderr. The server exits with code 2 if the engine thread dies.
+Every call refreshes the index first, within a budget of 2 seconds; while another process holds the index lock it gives up after 500 ms and answers from what is there. An error from the engine, or a malformed `path::name`, is a tool result marked as an error, with only the message as its text, and the server stays up. A failed engine open is kept: every later call returns the same error until the server restarts. stdout carries only the protocol and logs go to stderr. The server exits with code 2 if the engine thread dies.
 
-The first line is `# singularrag · index … · HEAD … · fresh`, with the segments described in [Map](../components/map.md). Every tool but `annotate` ends that line with `retrieval r_NNNNNN` and records a [retrieval](../terms/retrieval.md) under the session key `mcp:<client>:<pid>:<start_ms>`, where `<client>` is the client's name from `initialize`.
+The first line is `# singularrag · index … · HEAD … · fresh`, with the segments described in [Map](../components/map.md). A successful answer from every tool but `annotate` ends that line with `retrieval r_NNNNNN` and records a [retrieval](../terms/retrieval.md) under the session key `mcp:<client>:<pid>:<start_ms>`, where `<client>` is the client's name from `initialize`, lower-cased, with runs of whitespace and colons turned into `-` (`unknown` if empty).
 
 ### `repo_map`
 
-All arguments are optional: `query` (a question or identifiers), `focus_files` (workspace-relative paths that seed the ranking), `budget_tokens` (default 1024, clamped to 64..8192), `entities` (entity names) and `themes` (short phrases). It returns the [map](../components/map.md): files with the files that reference them, rows of line number and signature, notes and a count footer. Test and benchmark files count as referrers and are not served.
+All arguments are optional: `query` (a question or identifiers), `focus_files` (workspace-relative paths that seed the ranking), `budget_tokens` (default 1024, clamped to 64..8192), `entities` (entity names) and `themes` (short phrases). It returns the [map](../components/map.md): files with the files that reference them, rows of line number and signature, notes and a count footer. Test and benchmark files count as referrers and are not served. The budget is soft: when anything ranks, at least one symbol is served even if it exceeds the budget.
 
 ### `find_symbol`
 
-`name` is required; `kind` (an exact symbol kind, such as `function`, `section` or `table`) and `limit` (default 10, clamped to 1..50) are optional. Each hit is `path:line  kind  signature`, then the number of other referencing files with up to five of them and their counts and any references within its own file, then the notes on the symbol and the file. No match reads `no symbols matched`.
+`name` is required. It matches a name exactly, by prefix, or by all the parts of a split identifier (`createSession` is `create` and `session`), not by any substring. `kind` (an exact symbol kind, such as `function`, `section` or `table`) and `limit` (default 10, clamped to 1..50) are optional. Each hit is `path:line  kind  signature`, then the number of other referencing files with up to five of them and their counts and any references within its own file, then the notes on the symbol and the file. No match reads `no symbols matched`.
 
 ### `trace_path`
 
-`from` and `to` are required, each `path::name`. It returns one line per hop of the shortest chain of references between the two files, walked in either direction, and `# N hops`. Two symbols in one file are 0 hops. A chain longer than 6 hops reads `# no path within 6 hops`. A symbol that is not in the index is an error.
+`from` and `to` are required, each `path::name`. It returns one line per hop of the shortest chain of references between the two files, walked in either direction, and `# N hops`. Two symbols in one file are 0 hops. `# no path within 6 hops` is the answer when the chain is longer than that, when the two files are not connected at all, and when one of two different files is excluded. A symbol that is not in the index is an error.
 
 ### `changed`
 
-`base` is an optional git ref; a blank value counts as omitted. Without it the working tree is compared with `HEAD`, staged edits included, and with it the working tree is compared with that ref. Untracked files count in both cases. Each of at most 50 changed symbols reads `path::name (lines a-b)  ← referencing files`; a changed indexed file in which no symbol was touched is listed as `(no symbol touched)`. Only roots that hold a `.git` entry take part, and a workspace with none answers `not a git checkout`.
+`base` is an optional git ref; a blank value counts as omitted. Without it the working tree is compared with `HEAD`, staged edits included, and with it the working tree is compared with that ref. Untracked files count in both cases. Each of at most 50 changed symbols reads `path::name (lines a-b)  ← referencing files`; a changed indexed file in which no symbol was touched is listed as `(no symbol touched)`. Deleted files and excluded files are left out. Only roots that hold a `.git` entry take part, and a workspace with none answers `not a git checkout`. A root where `base` does not resolve is skipped; the call fails only if it resolves in none.
 
 ### `entities`
 
-`query` is required (a name or a question); `entities` (exact names) and `limit` (default 10, clamped to 1..25) are optional. Each matched entity prints its name, type and description, the sections that state it, its relations, and for a process its steps with role, systems, section and implementing code. Processes reached through a matched step are marked `via step` and come on top of `limit`. The footer counts entities, relations, steps and sections. Descriptions are model output. The call embeds the query once when the index holds vectors, and never extracts.
+`query` is required (a name or a question); `entities` (exact names) and `limit` (default 10, clamped to 1..25) are optional. Each matched entity prints its name, type and description, the sections that state it, its relations (at most 30 in one answer), and for a process its steps with role, systems, section and implementing code. Up to 5 further processes, in which a matched entity is a step's role or system, are added on top of `limit` and marked `via step`. The footer counts entities, relations, steps and sections. Descriptions are model output. The call embeds the query once when the index holds vectors, and never extracts. It answers only from what has already been extracted, so it is empty before the first extraction; `entities: N pending` in the header says that sections are still waiting.
 
 ### `annotate`
 
@@ -59,13 +59,13 @@ Each tool description is spelled three times: a constant in `server.rs`, the lit
 
 ### One engine thread
 
-One OS thread owns the engine, opens it at the first call and takes calls one at a time. When a response reports stale files and the lock was free, the thread refreshes the rest in chunks while no call waits. While sections wait for extraction it runs a knowledge tick, at once while progress is made and otherwise every 30 seconds. A tick yields to a waiting call between steps, not inside one: a call can wait for the model requests of the section in flight, each capped at 120 seconds. Since the engine opens lazily, no background work starts before the first call.
+One OS thread owns the engine, opens it at the first call and takes calls one at a time. When a response reports stale files and the lock was free, the thread refreshes the rest in chunks while no call waits. While sections wait for extraction it runs a knowledge tick, at once while progress is made and otherwise every 30 seconds. A tick checks for a waiting call before it embeds and before each section's extraction and step prompts, not inside them: a call can wait for the model requests in flight, each capped at 120 seconds. Since the engine opens lazily, no background work starts before the first call.
 
 ### Hook and `init`
 
-`singularrag hook read` runs as a Claude Code `PreToolUse` hook on `Read`. It refuses one read per session: the first read of an indexed file before any `repo_map` call. Everything else is allowed, including every error. `singularrag hook map` runs before `repo_map` and marks the session as mapped. Both exit 0 and keep their markers in the system temporary directory.
+`singularrag hook read` runs as a Claude Code `PreToolUse` hook on `Read`. It refuses at most one read per session: the first read of an indexed file before any `repo_map` call. `singularrag hook map` runs before `repo_map` and marks the session as mapped. Every other `Read`, every error included, and every `repo_map` gets an explicit `permissionDecision: "allow"`, not silence, so the hook approves those calls on the host's behalf. Both exit 0 and keep their markers in the system temporary directory.
 
-`singularrag init` installs for `--host claude`, `codex`, `copilot` or `all` (the default). For Claude it merges the two hooks into `.claude/settings.local.json`, or `.claude/settings.json` with `--project`, and a `singularrag` server into `.mcp.json`, keeping what is there. For Codex and Copilot it only prints the configuration and a line for `AGENTS.md`. The hook commands and the server entry pass no `--repo`, so the workspace is the process's working directory; see [workspace.toml](../schemas/workspace-toml.md).
+`singularrag init` installs for `--host claude`, `codex`, `copilot` or `all` (the default). For Claude it merges the two hooks into `.claude/settings.local.json`, or `.claude/settings.json` with `--project`, and a `singularrag` server into `.mcp.json`, keeping what is there. For Codex and Copilot it only prints the configuration and a line for `AGENTS.md`. Neither passes `--repo`: the server serves its working directory, and the read hook takes the `cwd` field of the hook input; see [workspace.toml](../schemas/workspace-toml.md).
 
 ## Example
 
