@@ -234,6 +234,15 @@ pub async fn put_map(
             serde_json::json!({ "error": e.message, "field": e.field }),
         ));
     }
+    // The engine refuses a map whose paths miss a root name (`check_roots`), so one saved
+    // here would fail every later engine call while this route answered 200.
+    let ws = singularrag_core::workspace::Workspace::open(&s.root)?;
+    if let Some(e) = body.config.root_violation(&ws.names()) {
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            serde_json::json!({ "error": e.message, "field": e.field }),
+        ));
+    }
     body.config.save_atomic(&s.root)?;
     Ok(Json(map_doc(&s.root)?))
 }
