@@ -1,0 +1,23 @@
+#!/bin/sh
+case "$1" in
+  --help|"") cat <<'HELP'
+Repo map with retrieval provenance for coding agents
+
+Usage: singularrag [OPTIONS] <COMMAND>
+
+Commands:
+  index     Build or refresh .singularrag/index.db
+  doctor    Check Ollama, the configured models and the knowledge queue
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+      --repo <PATH>  Repo root. Defaults to the current directory
+  -h, --help         Print help
+  -V, --version      Print version
+HELP
+  ;;
+  index) printf 'Build or refresh .singularrag/index.db\n\nUsage: singularrag index [OPTIONS]\n\nOptions:\n      --repo <PATH>  Repo root. Defaults to the current directory\n  -h, --help         Print help\n'
+    printf 'env: COLUMNS=%s NO_COLOR=%s TERM=%s\n' "$COLUMNS" "$NO_COLOR" "$TERM" ;;
+  doctor) printf 'Check Ollama, the configured models and the knowledge queue\n\nUsage: singularrag doctor [OPTIONS]\n\nOptions:\n      --repo <PATH>  Repo root. Defaults to the current directory\n  -h, --help         Print help\n' ;;
+  *) echo "unknown" >&2; exit 2 ;;
+esac

@@ -384,46 +384,71 @@ fn query_and_changed_cover_documents() {
         ));
 }
 
+/// A file of this repository, by its path from the workspace root.
+fn repo_file(path: &str) -> String {
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    std::fs::read_to_string(root.join(path)).unwrap()
+}
+
 #[test]
-fn readme_cli_block_lists_the_new_subcommands() {
-    let readme =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
-    let cli = readme.find("## CLI").expect("a CLI section");
-    let block = &readme[cli..readme[cli + 1..].find("\n## ").unwrap() + cli + 1];
-    for sub in [
-        "singularrag path ",
-        "singularrag changed",
-        "singularrag init",
-        "singularrag entities ",
-    ] {
+fn the_cli_reference_lists_the_subcommands() {
+    let reference = repo_file("knowledge/interfaces/cli.md");
+    for sub in ["path", "changed", "init", "entities"] {
+        let heading = format!("### `singularrag {sub}`");
         assert!(
-            block.contains(sub),
-            "README CLI block lacks `{sub}`:\n{block}"
+            reference.lines().any(|l| l == heading),
+            "the CLI reference lacks a `{heading}` section"
         );
     }
 }
 
 #[test]
-fn readme_lists_six_tools_and_the_models_setup() {
-    let readme =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
-    for needle in [
-        "Six tools",
-        "ollama pull nomic-embed-text",
-        "singularrag doctor",
-    ] {
+fn readme_has_the_models_setup() {
+    let readme = repo_file("README.md");
+    for needle in ["ollama pull nomic-embed-text", "singularrag doctor"] {
         assert!(readme.contains(needle), "README lacks `{needle}`");
     }
 }
 
 #[test]
-fn readme_says_who_the_product_is_for() {
-    let readme =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md")).unwrap();
-    for needle in ["for a person understanding a corpus", "`singularrag walk`"] {
+fn the_mcp_tools_concept_names_all_six_tools() {
+    let concept = repo_file("knowledge/interfaces/mcp-tools.md");
+    for tool in [
+        "repo_map",
+        "find_symbol",
+        "trace_path",
+        "changed",
+        "annotate",
+        "entities",
+    ] {
+        assert!(
+            concept.contains(&format!("`{tool}`")),
+            "mcp-tools.md lacks `{tool}`"
+        );
+    }
+}
+
+#[test]
+fn readme_says_who_the_product_is_for_and_points_at_the_bundle() {
+    let readme = repo_file("README.md");
+    for needle in ["for a person understanding a corpus", "knowledge/index.md"] {
         assert!(readme.contains(needle), "README lacks `{needle}`");
     }
 }
+
+#[test]
+fn the_walks_runbook_names_the_walk_command() {
+    let runbook = repo_file("knowledge/runbooks/run-the-walks.md");
+    assert!(
+        runbook.contains("`singularrag walk`"),
+        "run-the-walks.md lacks `singularrag walk`"
+    );
+}
+
+/// Golds of the docs question file that exist at its pinned corpus commit only, because the
+/// section has since moved into the knowledge bundle. An existing question is never edited,
+/// so the exception lives here.
+const PINNED_ONLY_GOLDS: [&str; 1] = ["README.md::What the agent sees"];
 
 #[test]
 fn the_docs_question_file_loads_and_names_sections_that_exist() {
@@ -454,20 +479,33 @@ fn the_docs_question_file_loads_and_names_sections_that_exist() {
     }
     let mut e = singularrag_core::engine::Engine::open(copy.path(), "docs-gold-check").unwrap();
     e.refresh(std::time::Duration::from_secs(120)).unwrap();
+    let indexed = |gold: &str| {
+        let (path, name) = gold.split_once("::").unwrap();
+        let n: i64 = e
+            .store()
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.path = ?1 AND s.name = ?2",
+                [path, name],
+                |r| r.get(0),
+            )
+            .unwrap();
+        n > 0
+    };
     for q in &qs {
         for g in &q.gold {
-            let (path, name) = g.split_once("::").unwrap();
-            let n: i64 = e
-                .store()
-                .conn()
-                .query_row(
-                    "SELECT COUNT(*) FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.path = ?1 AND s.name = ?2",
-                    [path, name],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            assert!(n > 0, "{} gold {g} is not in the index", q.id);
+            assert!(
+                PINNED_ONLY_GOLDS.contains(&g.as_str()) || indexed(g),
+                "{} gold {g} is not in the index",
+                q.id
+            );
         }
+    }
+    for g in PINNED_ONLY_GOLDS {
+        assert!(
+            !indexed(g),
+            "{g} is in the index again: remove it from PINNED_ONLY_GOLDS"
+        );
     }
 }
 
