@@ -66,7 +66,7 @@ An entity is `{id, name, type, description, mentions}`, a relation `{id, src, ds
 
 `GET /api/map` returns [`map.toml`](../schemas/map-toml.md) as `{pin, exclude, note, boundary, deny, version}`, with empty lists present and `deny` as `{"extra_patterns": []}`. `version` is the file's modification time in milliseconds, 0 without a file.
 
-`PUT /api/map` takes the same sections and an optional `expected_version`, and answers with the new document. The body replaces all five sections, so a `pin`, `exclude`, `note` or `boundary` left out is emptied; leaving out `deny` is a 422 once the file holds extra patterns. A stale `expected_version` is 409 `{error, field, current}`; without one the write goes through. An invalid path, note or boundary, or a removed deny pattern, is 422 `{error, field}`. The route does not check that paths start with a root name in a named workspace; a path that does not makes the engine refuse its next call until the file is fixed.
+`PUT /api/map` takes the same sections and an optional `expected_version`, and answers with the new document. The body replaces all five sections, so a `pin`, `exclude`, `note` or `boundary` left out is emptied; leaving out `deny` is a 422 once the file holds extra patterns. A stale `expected_version` is 409 `{error, field, current}`; without one the write goes through. An invalid path, note or boundary, or a removed deny pattern, is 422 `{error, field}`. In a named workspace a path that does not start with a root name is also 422 `{error, field}`, and nothing is written.
 
 ### Events
 
