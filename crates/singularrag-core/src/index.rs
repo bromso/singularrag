@@ -38,11 +38,17 @@ pub fn load_vocab(conn: &Connection) -> Result<Vocab> {
 
 /// A stable digest of the vocabulary, stamped onto each code file's `files.vocab` row
 /// (spec §3) as it's indexed; a code file whose stamp differs from the vocabulary just
-/// loaded is re-indexed once, content hash or not.
+/// loaded is re-indexed once, content hash or not. The digest also covers the mention
+/// rule's version.
 pub fn vocab_hash(v: &Vocab) -> String {
     let mut pairs: Vec<(&String, &String)> = v.iter().collect();
     pairs.sort();
     let mut h = blake3::Hasher::new();
+    // The mention rule's version, so a new rule re-reads code files once. An empty
+    // vocabulary emits nothing under any rule, so its stamp never moves.
+    if !v.is_empty() {
+        h.update(format!("rule:{}\n", crate::schema::MENTION_RULE).as_bytes());
+    }
     for (a, t) in pairs {
         h.update(a.as_bytes());
         h.update(b"\t");
@@ -724,6 +730,30 @@ mod tests {
             fourth.indexed, 0,
             "the forced re-index happens once: {fourth:?}"
         );
+    }
+
+    /// The stamp carries the mention rule's version, so a binary with a new rule re-reads
+    /// code files once. An index without schema files has nothing to re-read: its stamp
+    /// stays what it was.
+    #[test]
+    fn the_stamp_changes_with_the_mention_rule_only_when_there_is_a_vocabulary() {
+        let legacy = |v: &Vocab| {
+            let mut pairs: Vec<(&String, &String)> = v.iter().collect();
+            pairs.sort();
+            let mut h = blake3::Hasher::new();
+            for (a, t) in pairs {
+                h.update(a.as_bytes());
+                h.update(b"\t");
+                h.update(t.as_bytes());
+                h.update(b"\n");
+            }
+            h.finalize().to_hex()[..12].to_string()
+        };
+        let empty = Vocab::new();
+        assert_eq!(vocab_hash(&empty), legacy(&empty));
+        let mut one = Vocab::new();
+        one.insert("website".into(), "website".into());
+        assert_ne!(vocab_hash(&one), legacy(&one));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 # Log
 
+- 2026-12-28 table mentions narrowed to called properties and table position in strings; the stamp covers the rule's version
 - 2026-12-27 the read hook prints nothing instead of allow, and saving the map checks root names; both hazards removed from the MCP tools and the HTTP API
 - 2026-12-27 added the maintenance runbook; entry points state that the first wave is draft; hazards marked; lint: shallow clones, untracked paths, non-Markdown files, empty sections
 - 2026-12-27 first wave complete: 30 concepts, all draft; walks, three runbooks, three decisions; links closed

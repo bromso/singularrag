@@ -555,6 +555,31 @@ Repo and hono are identical to the caps-fix record at every setting. Handbook ma
 
 Three sampled refs that are not table uses: `src/app/(main)/App.tsx:86` → `share` from `!pathname.includes('/share/')` (a URL path); `src/lib/share.test.ts:2` → `share` from `import { ... } from './share'` (an import source); `src/components/messages.ts:52` → `share` from `enableShareUrl: 'label.enable-share-url'` (an i18n key). The final review also found `'bearer-or-share'` and the test title `'creates a user'`. The noise rule is the next lead. Candidate tightenings, none measured yet: skip import/export sources and test-call titles (`it`/`test`/`describe` first arguments); require an SQL keyword (`from`, `join`, `into`, `update`, `table`) in the string fragment that carries the token; exclude tokens glued to `-`, `/` or `.`.
 
+**The noise rule (2026-12-28).** The candidates above were measured on umami with a throwaway probe before one was chosen. Both halves of the rule were noisy, not only strings:
+
+| source | refs | files |
+|---|---:|---:|
+| strings, any vocabulary token | 4,956 | 565 |
+| strings, token directly after `from` / `join` / `into` / `update` / `table` | 329 | 89 |
+| properties, any `x.table` | 792 | 177 |
+| properties, called form `x.table.method(…)` | 195 | 35 |
+
+A keyword anywhere in the string was not enough (`'Website ID from list_websites.'`, `'Update a website'`), and the uncalled properties were mostly `seed.website`, `auth.user`, `labels.share` and `BOARD_TYPES.pixel`. The rule now is: a property counts when a method is called on it, and a string token counts in table position only (`schema::table_mentions`, `MENTION_RULE` 2). The rule's version is part of the per-file vocabulary stamp, so the umami index re-read its 1,392 code files once (2.7 s) and nothing else moved. Measured on the index with the query above, before and after:
+
+| table | files before | files after |
+|---|---:|---:|
+| `website` | 222 | 6 |
+| `share` | 185 | 18 |
+| `user` | 148 | 4 |
+| `session` | 130 | 25 |
+| `link` | 89 | 4 |
+| `team` | 59 | 5 |
+| `report` | 23 | 4 |
+| any of the seven (distinct files) | 503 | **50** |
+| any of the 40 tables (distinct files; refs) | 625; 5,533 | **135**; 590 |
+
+`walks-umami.toml` after the change: 12/12 at 2048 and 4096, seeds on and off, every kind 4/4, as before. The other three walk files were not re-run: their corpora have no schema file, the vocabulary is empty, and an empty vocabulary's stamp does not change (a unit test pins this), so their refs are untouched. Given up on purpose: reading a related row off a result (`row.website`, `auth.user`), and a string that names a table only as a column qualifier (`getDateSQL('event_data.created_at', …)`); on umami one file, `src/lib/prisma.test.ts`, has only that.
+
 **Index time.** `rm -rf ~/Sites/umami-corpus/.singularrag/index.db*` then `time singularrag --repo ~/Sites/umami-corpus index` on a release build of schema-v0 after the final fix wave, once: **6.8 s wall** (4.87 s user, 0.75 s system; scanned 2,026, indexed 1,650, skipped 376). With a non-empty vocabulary every code file is parsed twice, once by the tagger and once more by the table-mention pass (`schema::table_mentions` builds its own tree-sitter tree).
 
 ## Tier two
