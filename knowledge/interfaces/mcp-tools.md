@@ -16,8 +16,16 @@ sources:
     title: The query-first gate
   - resource: crates/singularrag/src/init.rs
     title: Installs the hook and the MCP entry
-  - resource: docs/superpowers/specs/2026-10-12-singularrag-walks-design.md#1-product-statement
-    title: The ruling that freezes the tools
+  - resource: crates/singularrag/src/main.rs
+    title: The subcommands, the refresh budget and what the hook prints
+  - resource: crates/singularrag/src/mcp/mod.rs
+    title: The stdio transport
+  - resource: crates/singularrag-core/src/find.rs
+    title: What find_symbol answers
+  - resource: crates/singularrag-core/src/trace.rs
+    title: What trace_path answers
+  - resource: crates/singularrag-core/src/changed.rs
+    title: What changed answers
 ---
 `singularrag mcp` serves the index of one workspace to a coding agent over stdio with six tools: `repo_map`, `find_symbol`, `trace_path`, `changed`, `entities` and `annotate`. Each successful answer is one block of plain text whose first line states how fresh the index is.
 
@@ -25,9 +33,9 @@ The tools, the hook and `init` are frozen: they keep working and keep their test
 
 ## Contract
 
-Every call refreshes the index first, within a budget of 2 seconds; while another process holds the index lock it gives up after 500 ms and answers from what is there. An error from the engine, or a malformed `path::name`, is a tool result marked as an error, with only the message as its text, and the server stays up. A failed engine open is kept: every later call returns the same error until the server restarts. stdout carries only the protocol and logs go to stderr. The server exits with code 2 if the engine thread dies.
+Every call that reaches the engine refreshes the index first, with a budget of 2 seconds for indexing; while another process holds the index lock it gives up after 500 ms and answers from what is there. An error from the engine, or a malformed `path::name`, is a tool result marked as an error, with only the message as its text, and the server stays up. A failed engine open is kept: every later call returns the same error until the server restarts. stdout carries only the protocol and logs go to stderr. The server exits with code 2 if the engine thread dies.
 
-The first line is `# singularrag · index … · HEAD … · fresh`, with the segments described in [Map](../components/map.md). A successful answer from every tool but `annotate` ends that line with `retrieval r_NNNNNN` and records a [retrieval](../terms/retrieval.md) under the session key `mcp:<client>:<pid>:<start_ms>`, where `<client>` is the client's name from `initialize`, lower-cased, with runs of whitespace and colons turned into `-` (`unknown` if empty).
+The first line is `# singularrag · index … · HEAD … · fresh`, with the segments described in [Map](../components/map.md). A successful answer from every tool but `annotate` ends that line with `retrieval r_NNNNNN` and records a [retrieval](../terms/retrieval.md) under the session key `mcp:<client>:<pid>:<start_ms>`, where `<client>` is the client's name from `initialize`, lower-cased and split at whitespace and colons, with the pieces joined by `-` (`unknown` if empty).
 
 ### `repo_map`
 
@@ -43,11 +51,11 @@ All arguments are optional: `query` (a question or identifiers), `focus_files` (
 
 ### `changed`
 
-`base` is an optional git ref; a blank value counts as omitted. Without it the working tree is compared with `HEAD`, staged edits included, and with it the working tree is compared with that ref. Untracked files count in both cases. Each of at most 50 changed symbols reads `path::name (lines a-b)  ← referencing files`; a changed indexed file in which no symbol was touched is listed as `(no symbol touched)`. Deleted files and excluded files are left out. Only roots that hold a `.git` entry take part, and a workspace with none answers `not a git checkout`. A root where `base` does not resolve is skipped; the call fails only if it resolves in none.
+`base` is an optional git ref; a blank value counts as omitted. Without it the working tree is compared with `HEAD`, staged edits included, and with it the working tree is compared with that ref. Untracked files count in both cases. Each of at most 50 changed symbols reads `path::name (lines a-b)`, followed by `← ` and the referencing files when there are any; a changed indexed file in which no symbol was touched is listed as `(no symbol touched)`. Deleted files and excluded files are left out. Only roots that hold a `.git` entry take part, and a workspace with none answers `not a git checkout`. A root where `base` does not resolve is skipped; the call fails only if it resolves in none.
 
 ### `entities`
 
-`query` is required (a name or a question); `entities` (exact names) and `limit` (default 10, clamped to 1..25) are optional. Each matched entity prints its name, type and description, the sections that state it, its relations (at most 30 in one answer), and for a process its steps with role, systems, section and implementing code. Up to 5 further processes, in which a matched entity is a step's role or system, are added on top of `limit` and marked `via step`. The footer counts entities, relations, steps and sections. Descriptions are model output. The call embeds the query once when the index holds vectors, and never extracts. It answers only from what has already been extracted, so it is empty before the first extraction; `entities: N pending` in the header says that sections are still waiting.
+`query` is required (a name or a question); `entities` (whole names, compared after normalisation) and `limit` (default 10, clamped to 1..25) are optional. Each matched entity prints its name, type and description, the sections that state it, its relations (at most 30 in one answer), and for a process its steps with role, systems, section and implementing code. Up to 5 further processes, in which a matched entity is a step's role or system, are added on top of `limit` and marked `via step`. The footer counts entities, relations, steps when there are any, and sections. Descriptions are model output. The call embeds the query once when the index holds vectors, and never extracts. It answers only from what has already been extracted, so it is empty before the first extraction; `entities: N pending` in the header says that sections are still waiting.
 
 ### `annotate`
 
@@ -55,11 +63,11 @@ All arguments are optional: `query` (a question or identifiers), `focus_files` (
 
 ### Descriptions and instructions
 
-Each tool description is spelled three times: a constant in `server.rs`, the literal in its `#[tool]` attribute (the macro accepts no constant) and a copy in `tests/mcp.rs`. Unit and integration tests fail when they differ. The server's `INSTRUCTIONS` text names all six tools; the integration test pins its first sentence, the sentence about `entities` and `annotate`, and its ending. The CLI's `query`, `find`, `path`, `changed` and `entities` commands call the same engine methods; see the [CLI reference](cli.md).
+Each tool description is spelled three times: a constant in `server.rs`, the literal in its `#[tool]` attribute (the macro accepts no constant) and a copy in `tests/mcp.rs`. Unit and integration tests fail when they differ. The server's `INSTRUCTIONS` text names all six tools; the integration test pins its first sentence, its words about `entities` and `annotate`, and its ending. The CLI's `query`, `find`, `path`, `changed` and `entities` commands call the same engine methods; see the [CLI reference](cli.md).
 
 ### One engine thread
 
-One OS thread owns the engine, opens it at the first call and takes calls one at a time. When a response reports stale files and the lock was free, the thread refreshes the rest in chunks while no call waits. While sections wait for extraction it runs a knowledge tick, at once while progress is made and otherwise every 30 seconds. A tick checks for a waiting call before it embeds and before each section's extraction and step prompts, not inside them: a call can wait for the model requests in flight, each capped at 120 seconds. Since the engine opens lazily, no background work starts before the first call.
+One OS thread owns the engine, opens it at the first call and takes calls one at a time. When a response reports stale files and the lock was free, the thread refreshes the rest in chunks while no call waits. While sections wait for extraction it runs a knowledge tick: the first 30 seconds after they start waiting, or as soon as a background refresh ends, then at once while progress is made and otherwise every 30 seconds. A tick checks for a waiting call before it embeds and before each section's extraction and step prompts, not inside them: a call can wait for the rest of the step in progress, which may be several model requests in sequence, each capped at 120 seconds. Since the engine opens lazily, no background work starts before the first call.
 
 ### Hook and `init`
 
