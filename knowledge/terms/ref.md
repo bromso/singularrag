@@ -17,7 +17,7 @@ sources:
   - resource: crates/singularrag-core/src/blast.rs
     title: Blast radius over refs
 ---
-A ref is one row in `refs`: the mentioning `file_id`, a `name` and a `line`. Refs come from tree-sitter reference tags, from documents (a code span holding one identifier, a wiki link, the file stem of a relative link), from code that names a table (a property after a dot or a word in a string) and from foreign keys. A ref names no particular definition: it joins to symbols by `name`, and in the ranking graph a name defined in several files splits its weight between them. That join gives the referencing files of a symbol, the edges PageRank runs on, the blast radius and the `referenced_by` list behind the files named on a map header.
+A ref is one row in `refs`: the mentioning `file_id`, a `name` and a `line`. Refs come from tree-sitter reference tags, from documents (a code span holding one identifier, a wiki link, the file stem of a relative link), from code that names a table (a property a method is called on, or a word in table position in a string) and from foreign keys. A ref names no particular definition: it joins to symbols by `name`, and in the ranking graph a name defined in several files splits its weight between them. That join gives the referencing files of a symbol, the edges PageRank runs on, the blast radius and the `referenced_by` list behind the files named on a map header.
 
 ## Related
 

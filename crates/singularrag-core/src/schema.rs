@@ -602,12 +602,50 @@ fn sql_regexes() -> &'static SqlRegexes {
 
 // ---- Code mentions of tables (spec §3) ----
 
-/// Where code names a table: a property identifier after a dot, i.e. the object side of
-/// a member/field expression (`prisma.client.website`, `row.website`) — not an object
-/// literal key, a destructuring pattern, or a Rust struct field declaration/initializer,
-/// which reuse the same node kinds — or a token inside a string or template literal
-/// (`from website_event`). Plain identifiers never count. Returns `(table name, 1-based
-/// line)`, deduplicated, in order.
+/// Bumped whenever `table_mentions` changes what it emits. It goes into the per-file
+/// vocabulary stamp (`index::vocab_hash`), so an index built under an older rule re-reads
+/// its code files once.
+pub const MENTION_RULE: u32 = 2;
+
+const TABLE_KEYWORDS: [&str; 5] = ["from", "join", "into", "update", "table"];
+
+/// Whether the text before a token puts it in table position: directly after `from`,
+/// `join`, `into`, `update` or `table`, allowing an opening quote and a schema prefix
+/// (`from "website"`, `join public.session`).
+fn in_table_position(before: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let open = |c: char| matches!(c, '"' | '`' | '\'' | '[');
+    let close = |c: char| matches!(c, '"' | '`' | '\'' | ']');
+    let strip_one = |s: &'_ str, f: &dyn Fn(char) -> bool| -> usize {
+        s.chars()
+            .next_back()
+            .filter(|c| f(*c))
+            .map_or(s.len(), |c| s.len() - c.len_utf8())
+    };
+    let mut p = &before[..strip_one(before, &open)];
+    if let Some(rest) = p.strip_suffix('.') {
+        let rest = &rest[..strip_one(rest, &close)];
+        let schema = rest.trim_end_matches(word);
+        if schema.len() == rest.len() {
+            return false;
+        }
+        p = &schema[..strip_one(schema, &open)];
+    }
+    let t = p.trim_end();
+    if t.len() == p.len() {
+        return false;
+    }
+    let kw = &t[t.trim_end_matches(word).len()..];
+    TABLE_KEYWORDS.iter().any(|k| kw.eq_ignore_ascii_case(k))
+}
+
+/// Where code names a table (spec §3, narrowed by the noise rule). A property counts
+/// when a method is called on it: `prisma.client.website.findMany()`, `tx.session.create()`.
+/// Reading a field (`row.website`, `labels.session`) does not, nor does an object literal
+/// key, a destructuring pattern, or a Rust struct field. A token inside a string or
+/// template literal counts in table position only (`from website_event`, `join
+/// public.session`), so import paths, i18n keys, URL paths and prose stay out. Plain
+/// identifiers never count. Returns `(table name, 1-based line)`, deduplicated, in order.
 pub fn table_mentions(
     lang: Language,
     source: &str,
@@ -616,34 +654,44 @@ pub fn table_mentions(
     if vocab.is_empty() {
         return Ok(Vec::new());
     }
-    let (language, props, member_parent, strings): (tree_sitter::Language, &[&str], &str, &[&str]) =
-        match lang {
-            Language::TypeScript => (
-                tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-                &["property_identifier"],
-                "member_expression",
-                &["string_fragment"],
-            ),
-            Language::Tsx => (
-                tree_sitter_typescript::LANGUAGE_TSX.into(),
-                &["property_identifier"],
-                "member_expression",
-                &["string_fragment"],
-            ),
-            Language::JavaScript => (
-                tree_sitter_javascript::LANGUAGE.into(),
-                &["property_identifier"],
-                "member_expression",
-                &["string_fragment"],
-            ),
-            Language::Rust => (
-                tree_sitter_rust::LANGUAGE.into(),
-                &["field_identifier"],
-                "field_expression",
-                &["string_content"],
-            ),
-            _ => return Ok(Vec::new()),
-        };
+    type Kinds = (
+        tree_sitter::Language,
+        &'static [&'static str],
+        &'static str,
+        &'static str,
+        &'static [&'static str],
+    );
+    let (language, props, member_parent, object_field, strings): Kinds = match lang {
+        Language::TypeScript => (
+            tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+            &["property_identifier"],
+            "member_expression",
+            "object",
+            &["string_fragment"],
+        ),
+        Language::Tsx => (
+            tree_sitter_typescript::LANGUAGE_TSX.into(),
+            &["property_identifier"],
+            "member_expression",
+            "object",
+            &["string_fragment"],
+        ),
+        Language::JavaScript => (
+            tree_sitter_javascript::LANGUAGE.into(),
+            &["property_identifier"],
+            "member_expression",
+            "object",
+            &["string_fragment"],
+        ),
+        Language::Rust => (
+            tree_sitter_rust::LANGUAGE.into(),
+            &["field_identifier"],
+            "field_expression",
+            "value",
+            &["string_content"],
+        ),
+        _ => return Ok(Vec::new()),
+    };
     let mut parser = Parser::new();
     parser
         .set_language(&language)
@@ -664,14 +712,50 @@ pub fn table_mentions(
         let node = cursor.node();
         let kind = node.kind();
         let line = node.start_position().row as u32 + 1;
-        if props.contains(&kind) && node.parent().is_some_and(|p| p.kind() == member_parent) {
-            if let Ok(text) = node.utf8_text(source.as_bytes()) {
-                if let Some(table) = vocab.get(text) {
-                    push(table, line, &mut out);
+        if props.contains(&kind) {
+            // `<object>.<table>.<method>(…)`: the member this property closes is itself the
+            // object of a member that is being called.
+            let called = node
+                .parent()
+                .filter(|p| p.kind() == member_parent)
+                .and_then(|p| Some((p, p.parent()?)))
+                .filter(|(p, outer)| {
+                    outer.kind() == member_parent
+                        && outer
+                            .child_by_field_name(object_field)
+                            .is_some_and(|o| o.id() == p.id())
+                })
+                .and_then(|(_, outer)| Some((outer, outer.parent()?)))
+                .is_some_and(|(outer, call)| {
+                    call.kind() == "call_expression"
+                        && call
+                            .child_by_field_name("function")
+                            .is_some_and(|f| f.id() == outer.id())
+                });
+            if called {
+                if let Ok(text) = node.utf8_text(source.as_bytes()) {
+                    if let Some(table) = vocab.get(text) {
+                        push(table, line, &mut out);
+                    }
                 }
             }
         } else if strings.contains(&kind) {
             if let Ok(text) = node.utf8_text(source.as_bytes()) {
+                // An escaped quote splits a literal into fragments (`"from \"website\""`):
+                // the text before the escape still decides the position.
+                let lead = node
+                    .prev_sibling()
+                    .filter(|e| e.kind() == "escape_sequence")
+                    .and_then(|e| {
+                        let quote = e.utf8_text(source.as_bytes()).ok()?.strip_prefix('\\')?;
+                        let frag = e
+                            .prev_sibling()
+                            .filter(|f| strings.contains(&f.kind()))
+                            .and_then(|f| f.utf8_text(source.as_bytes()).ok())
+                            .unwrap_or("");
+                        Some(format!("{frag}{quote}"))
+                    })
+                    .unwrap_or_default();
                 for tok in text.split(|c: char| !c.is_alphanumeric() && c != '_') {
                     if tok.is_empty() {
                         continue;
@@ -679,8 +763,16 @@ pub fn table_mentions(
                     if let Some(table) = vocab.get(tok) {
                         // the token's exact byte offset within the fragment (`tok` is a
                         // substring of `text`), not an approximation from re-splitting
-                        let off = tok.as_ptr() as usize - text.as_ptr() as usize;
-                        let extra = text.as_bytes()[..off.min(text.len())]
+                        let off = (tok.as_ptr() as usize - text.as_ptr() as usize).min(text.len());
+                        let before = if off == 0 {
+                            lead.clone()
+                        } else {
+                            text[..off].to_string()
+                        };
+                        if !in_table_position(&before) {
+                            continue;
+                        }
+                        let extra = text.as_bytes()[..off]
                             .iter()
                             .filter(|&&b| b == b'\n')
                             .count() as u32;
@@ -1114,7 +1206,7 @@ ALTER TABLE "website" DROP COLUMN "labels";
     }
 
     #[test]
-    fn properties_and_strings_reference_tables_but_plain_identifiers_do_not() {
+    fn called_properties_and_table_positions_reference_tables_but_plain_identifiers_do_not() {
         let src = "import { Website } from './types';\nconst session = create();\nexport function f(websiteId: string) {\n  prisma.client.websiteEvent.findMany();\n  return db.raw(`select 1 from website_event where id = ${websiteId}`);\n}\nconst s = \"session\";\nconst u = user;\nconst cfg = { website: 1 };\nconst { session: s2 } = cfg;\n";
         let m = table_mentions(Language::TypeScript, src, &vocab()).unwrap();
         assert_eq!(
@@ -1122,18 +1214,59 @@ ALTER TABLE "website" DROP COLUMN "labels";
             vec![
                 ("website_event".to_string(), 4),
                 ("website_event".to_string(), 5),
-                ("session".to_string(), 7),
+            ]
+        );
+    }
+
+    /// The noise rule: a property names a table only when a method is called on it.
+    /// Reading a field off a row, a label or a constant does not.
+    #[test]
+    fn a_property_counts_only_when_a_method_is_called_on_it() {
+        let src = "const a = row.website;\nconst b = auth.user;\nconst c = labels.session;\nconst d = BOARD_TYPES.website;\nconst e = seed.website.id;\nawait tx.session.create({});\nprisma.client.website?.findMany();\nconst g = client.user.count;\nfoo(row.website);\n";
+        let m = table_mentions(Language::TypeScript, src, &vocab()).unwrap();
+        assert_eq!(
+            m,
+            vec![("session".to_string(), 6), ("website".to_string(), 7)]
+        );
+    }
+
+    /// The noise rule: a string names a table only in table position, directly after
+    /// `from`, `join`, `into`, `update` or `table`. A keyword elsewhere in the string, an
+    /// import path, an i18n key, a URL path or a test title does not.
+    #[test]
+    fn a_string_token_counts_only_in_table_position() {
+        let noise = "import { x } from './session';\nconst k = 'label.user';\nit('creates a user', () => {});\nconst p = '/share/website/';\nconst d = 'Website ID from list_websites.';\nconst t = 'Update a website';\nconst w = 'website';\nconst j = 'label.join-session';\nconst q = `${a} website`;\n";
+        assert_eq!(
+            table_mentions(Language::TypeScript, noise, &vocab()).unwrap(),
+            vec![]
+        );
+        let sql = "const a = `select * from \"website\" w\n  inner join public.session s on true`;\nconst b = 'insert into session(id) values (1)';\nconst c = 'UPDATE website SET x = 1';\nconst d = 'delete from user where id = 1';\nconst e = 'truncate table session';\nconst f = \"select 1 from \\\"website_event\\\"\";\nconst g = 'select 1 from\twebsite';\n";
+        assert_eq!(
+            table_mentions(Language::TypeScript, sql, &vocab()).unwrap(),
+            vec![
+                ("website".to_string(), 1),
+                ("session".to_string(), 2),
+                ("session".to_string(), 3),
+                ("website".to_string(), 4),
+                ("user".to_string(), 5),
+                ("session".to_string(), 6),
+                ("website_event".to_string(), 7),
+                ("website".to_string(), 8),
             ]
         );
     }
 
     #[test]
-    fn rust_field_names_and_string_contents_count_too() {
-        let src = "fn q(conn: &Conn) {\n    let user = 1;\n    conn.execute(\"INSERT INTO session(id) VALUES (1)\", []);\n    let n = row.website;\n}\nstruct Row { website: String }\nlet r = Row { website: String::new() };\n";
+    fn rust_called_fields_and_table_positions_count_too() {
+        let src = "fn q(conn: &Conn) {\n    let user = 1;\n    conn.execute(\"INSERT INTO session(id) VALUES (1)\", []);\n    let n = row.website;\n    db.website.insert(1);\n    conn.execute(\"select 1 from \\\"user\\\"\", []);\n    let s = \"session\";\n}\nstruct Row { website: String }\nlet r = Row { website: String::new() };\n";
         let m = table_mentions(Language::Rust, src, &vocab()).unwrap();
         assert_eq!(
             m,
-            vec![("session".to_string(), 3), ("website".to_string(), 4)]
+            vec![
+                ("session".to_string(), 3),
+                ("website".to_string(), 5),
+                ("user".to_string(), 6),
+            ]
         );
     }
 
@@ -1155,7 +1288,7 @@ ALTER TABLE "website" DROP COLUMN "labels";
                 .is_empty()
         );
         assert!(
-            table_mentions(Language::TypeScript, "x.website", &HashMap::new())
+            table_mentions(Language::TypeScript, "x.website.find()", &HashMap::new())
                 .unwrap()
                 .is_empty()
         );

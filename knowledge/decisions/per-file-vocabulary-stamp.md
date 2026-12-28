@@ -27,6 +27,7 @@ A refresh can be cut off by its deadline at any point. `docs/superpowers/specs/2
 ## Consequences
 
 - A vocabulary change costs one re-index of each indexed code file, which a deadline can spread over several runs.
+- The hash also covers the version of the table-mention rule (`MENTION_RULE`) when the vocabulary is not empty, so a binary with a new rule costs the same one re-index. An index without schema files keeps its stamp.
 - Documents and schema files are never forced by the stamp, and skipped files have none.
 - `stale_count` does not count files that are only due for their stamp.
 - The cost to weigh when revisiting is that one re-read of all code per vocabulary change, spread over deadline-bounded drains.
