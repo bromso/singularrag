@@ -48,9 +48,10 @@ Open the database, bring its schema to the version of the binary, hold the conne
 - `extraction_cache` and `steps_cache` have one key column, `hash`, and no model column, so nothing in the store invalidates them when a model or prompt changes. `embedding_cache` is keyed by `hash` and `model`.
 - `vec::ensure_tables` with a different dimension or embedding model clears `embedding_cache` and the entity, relation, step and section-vector rows, and queues each section with a body again.
 - Virtual tables are dropped before the others, so their shadow tables go with them.
-- The rebuild in `Store::open` takes no indexer lock and is not transactional. It rebuilds whoever calls it, so a command that only reads still rebuilds unless it opens with `open_read_only`.
+- The rebuild in `Store::open` takes no indexer lock. The drop, the DDL and the two version stamps run in one immediate transaction, so a rebuild that stops partway leaves the file as it was. It rebuilds whoever calls it, so a command that only reads still rebuilds unless it opens with `open_read_only`.
 - `open_read_only` never rebuilds, so a reader that uses it cannot drop tables under a writer.
 - `Store::open` records `schema_version` and `cache_version` in `meta` after the DDL has run, so the recorded versions are those of the last writer.
+- A file that holds tables but no `schema_version` is of unknown shape: every table is dropped, the caches included.
 - `sqlite-vec` is pinned to `=0.1.6` in the workspace `Cargo.toml`.
 - `indexer_lock` holds one row with a `pid` and a heartbeat. Another process takes it over when the heartbeat is older than `LOCK_STALE_MS` (10 s), so a holder has to call `heartbeat` during long work. The same `pid` may acquire it again: the lock separates processes, not connections.
 

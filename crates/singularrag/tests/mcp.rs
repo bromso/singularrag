@@ -444,7 +444,9 @@ async fn same_session_drain_makes_the_next_call_fresh() {
     assert!(first.contains("STALE:"), "{first}");
 
     let mut last = first;
-    for _ in 0..15 {
+    // A generous ceiling: the loop returns as soon as the drain is done, and a busy
+    // machine has been seen to need more than 15 s.
+    for _ in 0..90 {
         // A quiet second: with no jobs queued, only the drain can move the backlog.
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         last = text_of(
@@ -458,7 +460,7 @@ async fn same_session_drain_makes_the_next_call_fresh() {
             return;
         }
     }
-    panic!("the drain never caught up in 15 s: {last}");
+    panic!("the drain never caught up in 90 s: {last}");
 }
 
 #[tokio::test]

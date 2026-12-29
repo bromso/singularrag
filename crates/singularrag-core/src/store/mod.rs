@@ -74,20 +74,37 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "busy_timeout", 1000)?;
-        if let Some(found) = stored_version(&conn)? {
-            let caches_current = stored_cache_version(&conn, found)? == Some(CACHE_VERSION);
-            match (found == SCHEMA_VERSION, caches_current) {
-                (true, true) => {}
-                (true, false) => drop_cache_tables(&conn)?,
-                (false, true) => drop_all_but_the_caches(&conn)?,
-                (false, false) => drop_all_tables(&conn)?,
+        // One transaction for the drop, the DDL and the stamps: a rebuild that stops
+        // partway rolls back, so the file never holds old-shape tables without a version.
+        let tx =
+            rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
+        match stored_version(&conn)? {
+            Some(found) => {
+                let caches_current = stored_cache_version(&conn, found)? == Some(CACHE_VERSION);
+                match (found == SCHEMA_VERSION, caches_current) {
+                    (true, true) => {}
+                    (true, false) => drop_cache_tables(&conn)?,
+                    (false, true) => drop_all_but_the_caches(&conn)?,
+                    (false, false) => drop_all_tables(&conn)?,
+                }
             }
+            // No version: a fresh file, where this drops nothing, or tables of an unknown
+            // shape (a rebuild from before the transaction above that stopped after
+            // `meta` went). Unknown shapes are never kept, the caches included.
+            None => drop_all_tables(&conn)?,
         }
         conn.execute_batch(schema::DDL)?;
-        let store = Store { conn };
-        store.set_meta("schema_version", &SCHEMA_VERSION.to_string())?;
-        store.set_meta("cache_version", &CACHE_VERSION.to_string())?;
-        Ok(store)
+        for (key, value) in [
+            ("schema_version", SCHEMA_VERSION),
+            ("cache_version", CACHE_VERSION),
+        ] {
+            conn.execute(
+                "INSERT INTO meta(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                rusqlite::params![key, value.to_string()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(Store { conn })
     }
 
     pub fn conn(&self) -> &Connection {
@@ -285,6 +302,57 @@ mod tests {
             .conn()
             .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
             .unwrap()
+    }
+
+    /// A rebuild that stopped after `meta` was dropped leaves tables of an unknown
+    /// shape and no version. The next open must rebuild them, never stamp them current.
+    #[test]
+    fn tables_without_a_version_are_rebuilt_not_stamped_current() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT);
+                 INSERT INTO files(path) VALUES ('old.rs');",
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        let mut stmt = store.conn().prepare("PRAGMA table_info(files)").unwrap();
+        let cols: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(1))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert!(cols.contains(&"vocab".to_string()), "{cols:?}");
+        assert_eq!(count(&store, "files"), 0);
+    }
+
+    /// The drop, the DDL and the version stamps commit together, so a failure partway
+    /// leaves the file exactly as it was.
+    #[test]
+    fn a_rebuild_that_fails_partway_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.db");
+        {
+            let store = Store::open(&path).unwrap();
+            seed_caches(&store);
+            store.set_meta("schema_version", "7").unwrap();
+            // A view named like a table the DDL creates makes the DDL fail after the drop.
+            store
+                .conn()
+                .execute_batch("DROP TABLE symbols; CREATE VIEW symbols AS SELECT 1 AS id;")
+                .unwrap();
+        }
+        assert!(Store::open(&path).is_err());
+        let conn = Connection::open(&path).unwrap();
+        assert_eq!(stored_version(&conn).unwrap(), Some(7));
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM entities", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "the failed rebuild must not have dropped anything");
     }
 
     #[test]

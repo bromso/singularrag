@@ -51,7 +51,7 @@ Decide which files are indexed, skipped, re-indexed or removed, and write the re
 - A file whose content hash is unchanged, and that is not forced, gets only its `mtime_ms` and `size` updated. Its symbols and knowledge rows survive.
 - The rows of one file are written in one transaction. The deadline is checked before a file is started, so a changed file is either fully written or counted in `remaining`.
 - A cut-off run still writes `index_version` and `indexed_at_ms`.
-- `index_version` is the first 12 hex characters of a hash over the path and content hash of the indexed files, in path order.
+- `index_version` is the first 12 hex characters of a hash over the path, content hash and `vocab` stamp of the indexed files, in path order. The stamp is included because a forced re-read changes a file's refs without changing its content hash.
 - Removing or replacing a file's symbols goes through `delete_symbols_for`, which deletes the knowledge rows and full-text rows before the symbols they are keyed by, and the file's `table_names` rows by `file_id`. The knowledge tables have no foreign key to do it.
 - A `symbols_fts` or `sections_fts` row has the `rowid` of its symbol.
 - A symbol of kind `section`, `document` or `element` with a non-blank body is written to `sections_fts` and queued for extraction. Tables and columns have no body and are never queued.

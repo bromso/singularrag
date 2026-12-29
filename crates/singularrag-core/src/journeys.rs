@@ -157,7 +157,7 @@ pub fn apply_steps(
 
 pub fn steps_for_process(conn: &Connection, process_id: i64) -> Result<Vec<StepRow>> {
     let mut stmt = conn.prepare(
-        "SELECT st.id, st.process_id, st.ordinal, st.text, st.role_id, st.role_text, st.symbol_id FROM steps st JOIN symbols s ON s.id = st.symbol_id WHERE st.process_id = ?1 ORDER BY s.line_start, st.ordinal",
+        "SELECT st.id, st.process_id, st.ordinal, st.text, st.role_id, st.role_text, st.symbol_id FROM steps st JOIN symbols s ON s.id = st.symbol_id JOIN files f ON f.id = s.file_id WHERE st.process_id = ?1 ORDER BY f.path, s.line_start, st.ordinal",
     )?;
     let rows = stmt.query_map([process_id], |r| {
         Ok(StepRow {
@@ -711,6 +711,39 @@ mod tests {
             .map(|r| r.text)
             .collect();
         assert_eq!(texts, vec!["submit expense", "book travel first"]);
+    }
+
+    #[test]
+    fn steps_from_several_files_stay_grouped_by_file() {
+        let store = Store::open_in_memory().unwrap();
+        let conn = store.conn();
+        let a_mid = seed_section(conn, "docs/a.md", "Expense process", 50);
+        let b_top = seed_section(conn, "docs/b.md", "Approvals", 10);
+        let b_end = seed_section(conn, "docs/b.md", "Payout", 60);
+        let p = seed_entity(conn, a_mid, "Expense process", "process");
+        for sec in [b_top, b_end] {
+            conn.execute(
+                "INSERT INTO entity_mentions(entity_id, symbol_id, section_hash) VALUES (?1, ?2, 'h')",
+                [p, sec],
+            )
+            .unwrap();
+        }
+        let a = |t: &str| StepsAnswer {
+            process: "Expense process".into(),
+            steps: vec![ExtractedStep {
+                text: t.into(),
+                ..Default::default()
+            }],
+        };
+        apply_steps(conn, b_end, "h3", &a("pay out")).unwrap();
+        apply_steps(conn, a_mid, "h1", &a("submit expense")).unwrap();
+        apply_steps(conn, b_top, "h2", &a("approve")).unwrap();
+        let texts: Vec<String> = steps_for_process(conn, p)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.text)
+            .collect();
+        assert_eq!(texts, vec!["submit expense", "approve", "pay out"]);
     }
 
     #[test]
