@@ -11,10 +11,8 @@ sources:
     title: Lockfile and document skip reasons
   - resource: crates/singularrag-core/src/engine.rs
     title: The advisory lock around a refresh
-  - resource: docs/superpowers/specs/2026-10-15-singularrag-schema-design.md#3-links
-    title: The table vocabulary and the per-file stamp
 ---
-The indexer turns the files of a workspace into rows of the store. A refresh compares each file's modification time and size with its `files` row, parses what moved, and replaces that file's symbols, refs, full-text rows and queued sections.
+The indexer turns the files of a workspace into rows of the store. A refresh compares each file's modification time and size with its `files` row. It parses a file whose content changed, or a code file whose vocabulary stamp is old, and replaces that file's symbols, refs, full-text rows and queued sections.
 
 A refresh is incremental and can be cut off by a deadline, so every rule below has to hold across a run that stops half way and a later run that finishes it.
 
@@ -32,18 +30,18 @@ Decide which files are indexed, skipped, re-indexed or removed, and write the re
 
 ## Depends on
 
-- The walk (`walk_workspace`): honours `.gitignore`, `.git/info/exclude`, `.ignore` files and the ignore files of parent directories, leaves out `.git` and `.singularrag`, and reports files that are `denylisted` or `outside-root`.
+- The walk (`walk_workspace`): honours `.gitignore`, `.git/info/exclude`, `.ignore` files and the ignore files of parent directories, leaves out `.git` and `.singularrag`, and reports files that are `denylisted`, and files and links that are `outside-root`.
 - `Language::from_path` and the three extractors described in [extraction](extraction.md).
 - The [store](store.md) and its [tables](../schemas/index-tables.md).
 
 ## Invariants
 
-- A change to what a refresh writes for a file (extraction, content skip rules, secret rules) needs a `SCHEMA_VERSION` bump, or unchanged files keep their old rows. There is no extractor version: an unchanged file is not parsed again, and only the vocabulary stamp forces one, for code.
+- A change to what a refresh writes for a file (extraction, content skip rules, secret rules) needs a `SCHEMA_VERSION` bump, or unchanged files keep their old rows. A change to what `table_mentions` emits bumps `MENTION_RULE` instead, which `vocab_hash` mixes in when the vocabulary is not empty, so code files are read once more. There is no other extractor version: an unchanged file is otherwise not parsed again.
 - A skip decided from the file (too large, secret, parse error and the like) stores its real `mtime_ms` and `size`, so it is not read again until it changes. A skip decided by the walk (`denylisted`, `outside-root`) stores 0 and 0, so the file is read as changed once the walk returns it again: its deny pattern lifted, or its link resolving inside the root.
 - A refresh is not one transaction. Each file commits on its own and so does the removal pass. A refresh that fails keeps what it has written and leaves `index_version` and `indexed_at_ms` old, and a file counted in `remaining` keeps its old rows.
 - Removal is by absence from the walk: every known path that the walk returns neither to read nor as a skip is deleted, knowledge rows included, whatever the deadline. A walk change that drops entries deletes their knowledge rows; the cached model answers survive.
-- The indexer takes no lock. A caller holds the `indexer_lock` row around a refresh, as `Engine::refresh` does, so two processes do not write the same file rows at once.
-- A skipped file has a `files` row with a `skipped_reason` and no symbols. The reasons are `denylisted`, `outside-root`, `too-large` (over `MAX_FILE_BYTES`, 1 MiB, or for a document over `DOC_MAX_BYTES`, 256 KiB), `lockfile`, `unsupported-language`, `binary`, `not-utf8`, `minified`, `secret-like content`, `parse-error` and `unreadable`.
+- The indexer takes no lock. A caller holds the `indexer_lock` row around a refresh, as `Engine::refresh` does, to keep two processes from writing the same file rows at once. The heartbeat is written only between files, and a lock whose heartbeat has gone stale can be taken over; the [store](store.md) has the limit.
+- A skipped file has a `files` row with a `skipped_reason` and no symbols. The reasons are `denylisted`, `outside-root`, `too-large` (over `MAX_FILE_BYTES`, 1 MiB, or for a document over `DOC_MAX_BYTES`, 256 KiB), `lockfile`, `unsupported-language`, `binary`, `not-utf8`, `minified` (documents only), `secret-like content`, `parse-error` and `unreadable`.
 - The secret check runs before any parser and skips the whole file, so no part of a secret-like file reaches a table.
 - An `Error::Io` or `Error::Tags` while indexing one file becomes a skip row for that file. Any other error fails the refresh, and so does an error from the walk itself. Hazard: one directory that cannot be read fails every refresh of the workspace, and with it the calls that refresh first, where one unreadable file is only skipped.
 - Schema files among the walked entries are processed before all other entries, because the table vocabulary that code is read against comes from them.

@@ -1,7 +1,7 @@
 ---
 type: Schema
 title: Index tables
-description: The tables of .singularrag/index.db, their keys, who writes them and the rules their rows obey.
+description: The tables of .singularrag/index.db, their columns and keys, and the rules the schema itself enforces.
 status: draft
 resource: crates/singularrag-core/src/store/schema.rs
 tags: [sqlite]
@@ -10,16 +10,8 @@ sources:
     title: Rebuild on a version mismatch
   - resource: crates/singularrag-core/src/store/vec.rs
     title: The vector tables, outside the DDL
-  - resource: crates/singularrag-core/src/index.rs
-    title: What the indexer writes
-  - resource: crates/singularrag-core/src/knowledge.rs
-    title: What the knowledge layer writes
-  - resource: crates/singularrag-core/src/journeys.rs
-    title: Processes and steps
-  - resource: crates/singularrag-core/src/engine.rs
-    title: Retrieval recording
 ---
-One SQLite file holds the index of a workspace. Most of it is derived from the files and can be rebuilt; the three cache tables hold model answers that outlive a rebuild, and the two retrieval tables hold history that a rebuild loses.
+One SQLite file holds the index of a workspace. Most of it is derived from the files and can be rebuilt; the three cache tables hold model answers that outlive a schema rebuild while `cache_version` matches, and the two retrieval tables hold history that a rebuild loses.
 
 The DDL string in `schema.rs` creates the tables. The three vector tables are created apart from it, once the embedding dimension is known.
 
@@ -29,8 +21,8 @@ Each table is listed with all its columns, key columns in parentheses.
 
 Key value and files:
 
-- `meta` (`key`): `value`. Holds the two versions, `index_version`, `indexed_at_ms`, git heads, embedding model and dimension, and the model outage and rebuild flags.
-- `files` (`id`; unique `path`): `lang`, `content_hash`, `mtime_ms`, `size`, `indexed_at_ms`, `skipped_reason` and `vocab`, the vocabulary hash the file was indexed under.
+- `meta` (`key`): `value`. A small key-value table. The store writes the two versions and the embedding model and dimension there; the indexer, the knowledge layer and the engine keep their own state in it.
+- `files` (`id`; unique `path`): `lang`, `content_hash`, `mtime_ms`, `size`, `indexed_at_ms`, `skipped_reason` and `vocab`, the [vocabulary stamp](../decisions/per-file-vocabulary-stamp.md) the file was indexed under.
 
 The code and text graph:
 
@@ -65,21 +57,22 @@ Caches:
 
 ## Written by / Read by
 
-- The [indexer](../components/indexer.md) writes `files`, `symbols`, `refs`, both full-text tables, `table_names`, for sections `extract_queue`, and in `meta` the keys `index_version`, `indexed_at_ms`, `git_head` and `git_head:<root>`. It deletes the knowledge rows of a symbol it replaces.
-- The knowledge layer (`knowledge.rs`, `journeys.rs`) works the queue and writes entities, mentions, relations, steps, vectors and the caches. A checked-in extraction is loaded through the same tables.
-- The engine records `retrievals` and `retrieval_items`.
-- Ranking, the map and the other engine calls read the graph. The served UI reads through a read-only connection in `serve/queries.rs`.
+Which code writes which column is on the page of the component that does it, where the code is the page's `resource`:
+
+- The [indexer](../components/indexer.md) writes `files`, the code and text graph and `table_names`, and queues sections.
+- The [knowledge layer](../components/knowledge-layer.md) and [journeys](../components/journeys.md) write the knowledge tables, the vector tables and the caches.
+- A [retrieval](../terms/retrieval.md) is a row of `retrievals` with its `retrieval_items`.
+- The [store](../components/store.md) writes the versions in `meta` and carries `indexer_lock`.
 
 ## Invariants
 
-- A symbol `id` is not stable: re-indexing a file replaces its symbols and SQLite reuses ids. Anything kept beyond a refresh names `path`, `name` and line, as `retrieval_items` does.
+- A symbol `id` is not stable: re-indexing a file replaces its symbols and SQLite reuses ids. A row that has to outlive its symbol names `path`, `name` and line, as `retrieval_items` does.
 - A ref has no target column. It joins to definitions by `name`.
-- A `files` row keeps its `id` when the file is re-indexed, and is deleted when the file is gone.
-- Deleting a `files` row cascades to `symbols`, `refs` and `table_names`. The full-text, vector and knowledge tables have no foreign key and are cleared in code.
-- `table_names` has `PRIMARY KEY (alias, file_id)`, so two schema files can define the same alias and each row goes with its file. A lookup takes the first `table_name` in order.
-- `norm_name` is unique in `entities`: names that normalise alike are one entity.
+- Deleting a `files` row cascades to `symbols`, `refs` and `table_names`. Deleting a `retrievals` row cascades to its `retrieval_items`. The full-text, vector and knowledge tables have no foreign key.
+- `table_names` has `PRIMARY KEY (alias, file_id)`, so two schema files can define the same alias and each row goes with its file.
+- `norm_name` is unique in `entities`.
 - `CACHE_TABLES` are keyed by content hash and reference no id of a derived table, which is why they stay valid across a rebuild.
-- A queue row with three `attempts` (`MAX_ATTEMPTS`) is not counted as pending and is not claimed for extraction or steps.
+- A change of embedding model or dimension empties `embedding_cache` and the vector tables.
 
 ## Related
 

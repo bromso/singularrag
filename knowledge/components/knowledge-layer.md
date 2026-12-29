@@ -64,6 +64,7 @@ The engine gives a tick `KNOWLEDGE_TICK_BUDGET` (20 s). The actor re-ticks at on
 - Extraction and steps answers are written to their caches as soon as they parse.
 - `extraction_cache` and `steps_cache` are keyed by the hash of the section body alone, not by model, prompt, path or heading. Changing the extract model or a prompt re-extracts nothing that is cached, and identical bodies in different files share one answer.
 - Section vectors are cached by body hash and embedding model. Entity and relation vectors are not cached.
+- After a store rebuild, the cached extraction and steps answer of an unchanged section is reused without a model call if it still parses. Embedding is not free: entity and relation descriptions are embedded again, and because `embed_dim` went with `meta`, a cached section vector is used only once a dimension is recorded, so the first embed batch after a rebuild (up to `EMBED_PER_TICK` sections) calls the model although its vectors are cached.
 - A model receives `squeeze_ws` of the body. The hash and full-text search use the stored body.
 - Text over `MAX_PART_CHARS` (6000) is extracted in parts whose answers are merged.
 - Applying an extraction replaces what that section said before: its mentions, relations and steps.
