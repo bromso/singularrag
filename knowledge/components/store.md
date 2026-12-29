@@ -45,7 +45,7 @@ Open the database, bring its schema to the version of the binary, hold the conne
 - A change to the shape of a cache table bumps `CACHE_VERSION` (now 1). A differing `cache_version` drops the caches. A file without the key and at schema 5 or later counts as cache version 1.
 - A schema rebuild also drops `retrievals` and `retrieval_items`. The retrieval history is not derived from the files and does not come back.
 - `meta` goes in a rebuild, `embed_dim` and `embed_model` with it, while `embedding_cache` stays. What the [knowledge layer](knowledge-layer.md) reuses from the caches afterwards is its rule, not the store's.
-- `extraction_cache` and `steps_cache` have one key column, `hash`, and no model column, so nothing in the store invalidates them when a model or prompt changes. `embedding_cache` is keyed by `hash` and `model`.
+- `extraction_cache` and `steps_cache` have one key column, `hash`, and no model column; the [knowledge layer](knowledge-layer.md) writes the extract model into that key. Nothing in the store invalidates them when a prompt changes. `embedding_cache` is keyed by `hash` and `model`.
 - `vec::ensure_tables` with a different dimension or embedding model clears `embedding_cache` and the entity, relation, step and section-vector rows, and queues each section with a body again.
 - Virtual tables are dropped before the others, so their shadow tables go with them.
 - The rebuild in `Store::open` takes no indexer lock. The drop, the DDL and the two version stamps run in one immediate transaction, so a rebuild that stops partway leaves the file as it was. It rebuilds whoever calls it, so a command that only reads still rebuilds unless it opens with `open_read_only`.

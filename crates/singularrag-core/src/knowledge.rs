@@ -461,6 +461,49 @@ fn dimension_changed(store: &Store, models: &Models, vectors: &[Vec<f32>]) -> Re
 }
 
 /// The index's dimension when its vectors came from another embedding model than `models` uses.
+/// The key of an extract model's answer for a section body in `extraction_cache` and
+/// `steps_cache`: a different model never reads another model's answer.
+fn cache_key(model: &str, hash: &str) -> String {
+    format!("{model}:{hash}")
+}
+
+/// Keeps meta `extract_model` equal to the model about to extract. The first model seen
+/// adopts the answers cached before the key existed (keys with no model part). A
+/// different model re-queues every section; the earlier model's answers stay cached.
+fn sync_extract_model(store: &Store, model: &str) -> Result<()> {
+    let recorded = store.get_meta("extract_model")?;
+    if recorded.as_deref() == Some(model) {
+        return Ok(());
+    }
+    let conn = store.conn();
+    let tx = conn.unchecked_transaction()?;
+    match recorded {
+        None => {
+            for table in ["extraction_cache", "steps_cache"] {
+                tx.execute(
+                    &format!(
+                        "UPDATE OR REPLACE {table} SET hash = ?1 || ':' || hash WHERE hash NOT LIKE '%:%'"
+                    ),
+                    [model],
+                )?;
+            }
+        }
+        Some(_) => {
+            tx.execute(
+                "INSERT OR REPLACE INTO extract_queue(symbol_id, hash, attempts, last_error, queued_at_ms)
+                 SELECT s.id, '', 0, NULL, ?1 FROM symbols s JOIN sections_fts f ON f.rowid = s.id",
+                [now_ms()],
+            )?;
+        }
+    }
+    tx.execute(
+        "INSERT INTO meta(key, value) VALUES ('extract_model', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [model],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 fn swapped_model_dim(store: &Store, models: &Models) -> Result<Option<usize>> {
     if vec::model(store)?.is_some_and(|m| m != models.config().embed) {
         return vec::dim(store);
@@ -566,6 +609,7 @@ pub fn tick(
     }
     // No retry on a timeout: one slow section holds the actor for one timeout at most.
     let models = &models.tick_client();
+    sync_extract_model(store, &models.config().extract)?;
     if let Some(d) = swapped_model_dim(store, models)? {
         // A different embedding model at any dimension: the same rebuild a dimension change
         // does, before anything is embedded. The next ticks re-embed with the new model.
@@ -818,7 +862,8 @@ fn extract_step(
         } else {
             hash
         };
-        let extraction = match cached_extraction(conn, &hash)? {
+        let key = cache_key(&models.config().extract, &hash);
+        let extraction = match cached_extraction(conn, &key)? {
             Some(x) => x,
             None => match models.extract(&SectionInput {
                 path: &path,
@@ -830,7 +875,7 @@ fn extract_step(
                     // step fails, so that failure never costs another model call.
                     conn.execute(
                         "INSERT OR REPLACE INTO extraction_cache(hash, json) VALUES (?1, ?2)",
-                        params![hash, extraction_json(&x)?],
+                        params![key, extraction_json(&x)?],
                     )?;
                     x
                 }
@@ -971,14 +1016,15 @@ fn steps_for_row(
     t: &mut KnowledgeTick,
 ) -> Result<StepOutcome> {
     let conn = store.conn();
-    let answer = match cached_steps(conn, hash)? {
+    let key = cache_key(&models.config().extract, hash);
+    let answer = match cached_steps(conn, &key)? {
         Some(a) => a,
         None => match models.steps(input) {
             Ok(a) => {
                 // A memo keyed by hash, like the extraction cache.
                 conn.execute(
                     "INSERT OR REPLACE INTO steps_cache(hash, json) VALUES (?1, ?2)",
-                    params![hash, steps_json(&a)?],
+                    params![key, steps_json(&a)?],
                 )?;
                 a
             }
@@ -1153,6 +1199,10 @@ pub fn load_extraction_json(store: &Store, models: Option<&Models>, json: &str) 
     let map: std::collections::BTreeMap<String, FixtureSection> =
         serde_json::from_str(json).map_err(|e| Error::Config(format!("extraction json: {e}")))?;
     let conn = store.conn();
+    let cache_model = match models {
+        Some(m) => Some(m.config().extract.clone()),
+        None => store.get_meta("extract_model")?,
+    };
     let mut applied = 0;
     let mut unknown = Vec::new();
     for (key, section) in map {
@@ -1174,20 +1224,26 @@ pub fn load_extraction_json(store: &Store, models: Option<&Models>, json: &str) 
         };
         let x = crate::models::normalise_extraction(section.extraction);
         let hash = section_hash(&body);
+        // Cached for the configured model, else the recorded one. With neither the key
+        // has no model part, and the first model to drain this index adopts it.
+        let key = match &cache_model {
+            Some(m) => cache_key(m, &hash),
+            None => hash.clone(),
+        };
         let vectors = match models {
             Some(m) => embed_loaded_section(store, m, symbol_id, &hash, &body, &x)?,
             None => HashMap::new(),
         };
         conn.execute(
             "INSERT OR REPLACE INTO extraction_cache(hash, json) VALUES (?1, ?2)",
-            params![hash, extraction_json(&x)?],
+            params![key, extraction_json(&x)?],
         )?;
         write_section(store, symbol_id, &hash, &x, &vectors)?;
         if let Some(steps) = section.steps {
             let steps = normalise_steps(steps);
             conn.execute(
                 "INSERT OR REPLACE INTO steps_cache(hash, json) VALUES (?1, ?2)",
-                params![hash, steps_json(&steps)?],
+                params![key, steps_json(&steps)?],
             )?;
             let applied = crate::journeys::apply_steps(conn, symbol_id, &hash, &steps)?;
             if let (Some(a), Some(m)) = (applied, models) {
@@ -2043,6 +2099,88 @@ mod tests {
         );
     }
 
+    fn extract_calls(fake: &FakeOllama) -> usize {
+        fake.calls()
+            .iter()
+            .filter(|c| *c == "/api/generate")
+            .count()
+    }
+    fn drain(store: &Store, m: &Models) {
+        tick(store, m, Duration::from_secs(20), &|| false).unwrap();
+        while pending(store).unwrap() > 0 {
+            tick(store, m, Duration::from_secs(20), &|| false).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_changed_extract_model_asks_the_new_model_and_keeps_the_old_answers() {
+        let (_d, store) = indexed_docs();
+        let sections = count(&store, "SELECT COUNT(*) FROM extract_queue") as usize;
+        let f = FakeOllama::spawn(8);
+        let first = models(&f);
+        drain(&store, &first);
+        assert_eq!(extract_calls(&f), sections);
+        assert_eq!(
+            store.get_meta("extract_model").unwrap().as_deref(),
+            Some(first.config().extract.as_str())
+        );
+
+        let other = Models::new(ModelsConfig {
+            ollama: f.url(),
+            extract: "another-model".into(),
+            ..Default::default()
+        });
+        drain(&store, &other);
+        assert_eq!(
+            extract_calls(&f),
+            sections * 2,
+            "the new model reads every section itself"
+        );
+        assert_eq!(
+            store.get_meta("extract_model").unwrap().as_deref(),
+            Some("another-model")
+        );
+
+        drain(&store, &first);
+        assert_eq!(
+            extract_calls(&f),
+            sections * 2,
+            "the first model's answers were kept"
+        );
+    }
+
+    #[test]
+    fn answers_cached_before_the_model_was_recorded_belong_to_the_first_model_seen() {
+        let (_d, store) = indexed_docs();
+        store
+            .conn()
+            .execute(
+                "INSERT INTO extraction_cache(hash, json) SELECT DISTINCT hash, '{\"entities\":[],\"relations\":[]}' FROM extract_queue",
+                [],
+            )
+            .unwrap();
+        let f = FakeOllama::spawn(8);
+        let m = models(&f);
+        drain(&store, &m);
+        assert_eq!(extract_calls(&f), 0, "the cached answers were used");
+        assert_eq!(
+            count(
+                &store,
+                "SELECT COUNT(*) FROM extraction_cache WHERE hash NOT LIKE '%:%'"
+            ),
+            0,
+            "every answer now names its model"
+        );
+
+        let other = Models::new(ModelsConfig {
+            ollama: f.url(),
+            extract: "another-model".into(),
+            ..Default::default()
+        });
+        drain(&store, &other);
+        assert!(extract_calls(&f) > 0, "another model does not inherit them");
+    }
+
     #[test]
     fn a_dimension_change_rederives_entities_from_the_extraction_cache() {
         let (dir, store) = indexed_docs();
@@ -2407,7 +2545,7 @@ mod tests {
             1,
             "the queue row survived"
         );
-        assert_eq!(count(&store, &format!("SELECT COUNT(*) FROM extraction_cache c JOIN extract_queue q ON q.hash = c.hash WHERE q.symbol_id = {fresh}")), 1, "cached anyway");
+        assert_eq!(count(&store, &format!("SELECT COUNT(*) FROM extraction_cache c JOIN extract_queue q ON c.hash LIKE '%:' || q.hash WHERE q.symbol_id = {fresh}")), 1, "cached anyway");
         while pending(&store).unwrap() > 0 {
             tick(&store, &m, Duration::from_secs(20), &|| false).unwrap();
         }

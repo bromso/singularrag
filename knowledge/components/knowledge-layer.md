@@ -62,7 +62,9 @@ The engine gives a tick `KNOWLEDGE_TICK_BUDGET` (20 s). The actor re-ticks at on
 - A tick claims rows with `claimed_at_ms` before any model call, so two processes do not do the same work. A claim older than `CLAIM_STALE_MS` (600 s) can be taken over.
 - Model calls of a tick run outside transactions. The extraction, its new vectors and the queue change of one section commit together, and so do steps and the removal of the row.
 - Extraction and steps answers are written to their caches as soon as they parse.
-- `extraction_cache` and `steps_cache` are keyed by the hash of the section body alone, not by model, prompt, path or heading. Changing the extract model or a prompt re-extracts nothing that is cached, and identical bodies in different files share one answer.
+- `extraction_cache` and `steps_cache` are keyed by `<extract model>:<hash of the section body>`, not by prompt, path or heading. A changed prompt re-extracts nothing that is cached, and identical bodies in different files share one answer.
+- A tick records the extract model in meta `extract_model`. The first model seen adopts the answers whose key has no model part: those cached before the key existed, or loaded from a checked-in extraction when no model was known. A different model queues every section with a body again and asks for its own answers; the earlier model's answers stay cached.
+- `load_extraction_json` caches under the configured extract model, else the recorded one, else with no model part.
 - Section vectors are cached by body hash and embedding model. Entity and relation vectors are not cached.
 - After a store rebuild, the cached extraction and steps answer of an unchanged section is reused without a model call if it still parses. Embedding is not free: entity and relation descriptions are embedded again, and because `embed_dim` went with `meta`, a cached section vector is used only once a dimension is recorded, so the first embed batch after a rebuild (up to `EMBED_PER_TICK` sections) calls the model although its vectors are cached.
 - A model receives `squeeze_ws` of the body. The hash and full-text search use the stored body.
