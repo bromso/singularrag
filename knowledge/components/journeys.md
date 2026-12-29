@@ -46,7 +46,7 @@ The `entities` tool prints all steps of a matched process, with the first link o
 - Applying steps first removes the section's previous steps, so applying twice gives the same steps.
 - A role or system resolves among the section's own entities, preferring the expected type and accepting any. Every role's text is kept in `role_text`, with no `role_id` when unresolved; an unresolved system is dropped.
 - A step with empty text is dropped, and an answer keeps at most `MAX_STEPS` (30).
-- Steps are ordered by the start line of their section and then by their ordinal, without regard to file. `process_steps` renumbers them from 1. Hazard: the steps of a process documented in several files interleave by line number, so the numbered order can be wrong while looking authoritative.
+- Steps are ordered by the path of their file, then the start line of their section, then their ordinal, so the steps of one file stay together. `process_steps` renumbers them from 1. Between files the order is the path order, which need not be the order the process runs in.
 - A step's links start with code that its section mentions: a code symbol in another file whose name is referenced within the section's lines. These are ordered by path and name.
 - Then come symbols that a system of the step names. The system name, lowercased with everything but letters and digits removed, must equal one or more consecutive tokens of the symbol name or file stem. `okta` matches `oktaClient` and does not match `tokta`.
 - A system name under `MIN_SYSTEM_CHARS` (3) matches nothing.

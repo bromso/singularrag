@@ -51,9 +51,9 @@ Knowledge:
 
 Caches:
 
-- `extraction_cache` (`hash`): `json`, the extraction answer for a section body.
+- `extraction_cache` (`hash`): `json`, the extraction answer for a section body. `hash` holds the extract model, a colon and the body hash.
 - `embedding_cache` (`hash`, `model`): `dim` and the vector `blob`.
-- `steps_cache` (`hash`): `json`, the steps answer for a section body.
+- `steps_cache` (`hash`): `json`, the steps answer for a section body, keyed as `extraction_cache` is.
 
 ## Written by / Read by
 

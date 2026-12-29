@@ -470,14 +470,24 @@ impl<'a> Indexer<'a> {
 
     fn write_meta(&self, now: i64) -> Result<()> {
         let mut stmt = self.store.conn().prepare(
-            "SELECT path, content_hash FROM files WHERE content_hash IS NOT NULL ORDER BY path",
+            "SELECT path, content_hash, COALESCE(vocab, '') FROM files WHERE content_hash IS NOT NULL ORDER BY path",
         )?;
+        // The vocabulary stamp is part of the version: a forced re-read changes a file's
+        // refs without changing its content hash.
         let mut hasher = blake3::Hasher::new();
-        for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
-            let (p, h) = row?;
+        for row in stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })? {
+            let (p, h, v) = row?;
             hasher.update(p.as_bytes());
             hasher.update(b"\t");
             hasher.update(h.as_bytes());
+            hasher.update(b"\t");
+            hasher.update(v.as_bytes());
             hasher.update(b"\n");
         }
         let version = hasher.finalize().to_hex()[..12].to_string();
@@ -832,6 +842,44 @@ mod tests {
         }
         let again = refresh(&store, dir.path());
         assert_eq!(again.indexed, 0, "{again:?}");
+    }
+
+    /// A forced re-read changes a file's refs but not its content hash, so the index
+    /// version must follow the stamps too: a reader that fetched after the cut run would
+    /// otherwise never learn that the rest of the files were re-read.
+    #[test]
+    fn the_index_version_moves_when_a_forced_reindex_catches_up() {
+        let dir = tempfile::tempdir().unwrap();
+        write_schema_mini(dir.path());
+        let store = index_dir(dir.path());
+        refresh(&store, dir.path());
+
+        let schema = dir.path().join("prisma/schema.prisma");
+        let mut src = std::fs::read_to_string(&schema).unwrap();
+        src.push_str("\nmodel Team {\n  id String @id\n\n  @@map(\"team\")\n}\n");
+        std::fs::write(&schema, src).unwrap();
+
+        let cfg = MapConfig::default();
+        let ix = Indexer::new(&store, &Workspace::single(dir.path()).unwrap(), &cfg).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        let mut calls = 0usize;
+        let cut = ix
+            .refresh_with(Some(deadline), || {
+                calls += 1;
+                // Sleep past the deadline once the four schema files are done, so the cut
+                // lands in the code pass, after the vocabulary has changed.
+                if calls == 4 {
+                    std::thread::sleep(std::time::Duration::from_millis(400));
+                }
+            })
+            .unwrap();
+        assert!(cut.remaining > 0, "{cut:?}");
+        let after_cut = store.get_meta("index_version").unwrap();
+
+        let caught_up = refresh(&store, dir.path());
+        assert_eq!(caught_up.remaining, 0, "{caught_up:?}");
+        assert!(caught_up.indexed > 0, "{caught_up:?}");
+        assert_ne!(store.get_meta("index_version").unwrap(), after_cut);
     }
 
     /// A deadline that expires partway through phase 2 (the code/document pass, after the
