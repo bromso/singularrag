@@ -179,7 +179,7 @@ Every first-wave concept is written `status: draft`, verified against the code b
 
 1. The bundle stays plain `.md` with OKF frontmatter. The site reads it in place or copies it at build time; it never forks it, and never adds `.mdx`, components or presentation files inside `knowledge/`.
 2. Navigation (`meta.json`, ordering, separators, icons) is derived from each directory's `index.md` by a build script in the site, not stored in the bundle.
-3. The six types map to six page templates; the body headings in §4 are the templates' slots.
+3. *Amended 2026-12-30 (Fumadocs site design).* One concept template serves the six types: a typed header, then the body as written, with the headings in §4 as the on-page contents list. Originally: six templates with those headings as slots.
 4. Relative `.md` links are rewritten at build time; the bundle does not change for the site.
 5. `status`, `verified` and lint-computed staleness are display facts the site may show (a banner on stale or draft); the site never edits them.
 6. Search indexes `title` and `description` first, bodies second.
