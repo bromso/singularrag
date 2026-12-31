@@ -171,6 +171,14 @@ It prints `wrote <path>/knowledge/interfaces/cli.md`.
 
   It ends with `0 fail`.
 
+- The site, after a change to the bundle or to `site/`. It reads the bundle in place, so a concept the lint accepts can still stop its build: a link to a page that does not exist, or a concept that no index lists.
+
+  ```sh
+  cd site && bun install --frozen-lockfile && bun run typecheck && bun test && bun run build
+  ```
+
+  The tests end with `0 fail` and the build ends with its list of routes. `bun run build` runs this lint in check mode first.
+
 ## Related
 
 - [CLI](../interfaces/cli.md): the one generated concept

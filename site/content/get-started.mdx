@@ -1,0 +1,45 @@
+---
+title: Get started
+description: Build the binary, index a folder and open the UI.
+---
+
+singularrag is one binary. Its index lives in `.singularrag/index.db` inside the folder it indexes.
+
+## 1. Build the binary
+
+You need a Rust toolchain (1.85 or later) and [Bun](https://bun.sh). The UI is embedded in the binary when it is compiled, so build the UI first.
+
+```sh
+git clone https://github.com/bromso/singularrag
+cd singularrag
+cd ui && bun install && bun run build && cd ..
+cargo install --path crates/singularrag
+```
+
+## 2. Index a folder
+
+Run this in the folder you want to understand: a repository, a handbook or a folder of notes.
+
+```sh
+singularrag index
+```
+
+It writes `.singularrag/index.db`. Add that file to `.gitignore`. The `map.toml` next to it is meant to be committed.
+
+## 3. Open the UI
+
+```sh
+singularrag serve
+```
+
+It opens the map in your browser on a local port. Nothing leaves your machine.
+
+## What Ollama adds
+
+The ranked map, the tree and the retrieval panel work with no model. The knowledge graph and Journeys need a local [Ollama](https://ollama.com) with two models, one that extracts and one that embeds. Run `singularrag doctor` to see whether Ollama answers and both models are pulled.
+
+## Where to go next
+
+- [Overview](/docs): what singularrag is made of, and the order to read it in.
+- [CLI](/docs/interfaces/cli): every command and flag.
+- [Workspace configuration](/docs/schemas/workspace-toml): several folders as one workspace, and other models.
