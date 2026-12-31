@@ -32,6 +32,9 @@ export const bundle = defineDocs({
   },
 });
 
+/** The site's own pages. They are not part of the bundle and have no staleness gate. */
+export const pages = defineDocs({ dir: "content" });
+
 const root = bundleRoot();
 
 export default defineConfig({

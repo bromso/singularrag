@@ -150,4 +150,46 @@ describe("export of the fixture bundle", () => {
     expect(await violations("docs/terms")).toEqual([]);
     expect(await violations("docs")).toEqual([]);
   });
+
+  test("the landing page says what singularrag is and links onward", () => {
+    const home = readFileSync(path.join(out, "index.html"), "utf8");
+    expect(home).toMatch(/<h1[^>]*>singularrag<\/h1>/);
+    expect(home).toContain("A local, model-optional tool for a person understanding a corpus.");
+    expect(home).toContain('href="/base/docs/get-started/"');
+    expect(home).toContain('href="/base/docs/"');
+    expect(home).toMatch(/<img[^>]*alt="The singularrag UI[^"]*"/);
+  });
+
+  test("Get started is a page and sits above the directories in the sidebar", () => {
+    const page = html("docs/get-started");
+    expect(page).toMatch(/<h1[^>]*>Get started<\/h1>/);
+    // Code is highlighted token by token, so the command is read from the text without its tags.
+    expect(page.replace(/<[^>]+>/g, "")).toContain("cargo install --path crates/singularrag");
+    expect(page.indexOf(">Get started<")).toBeLessThan(page.indexOf(">Components<"));
+  });
+
+  test("the search index is exported and holds concepts and Get started", () => {
+    const index = readFileSync(path.join(out, "api", "search"), "utf8");
+    expect(index).toContain("Engine");
+    expect(index).toContain("Get started");
+  });
+
+  test("axe finds nothing on the landing page and Get started", async () => {
+    expect(await violations("docs/get-started")).toEqual([]);
+    expect(await violations("")).toEqual([]);
+  });
+
+  test("the first link on a page skips to its content", () => {
+    for (const [page, target] of [
+      ["docs/terms/run", "nd-page"],
+      ["docs/get-started", "nd-page"],
+      ["", "content"],
+    ] as const) {
+      const body = html(page).slice(html(page).indexOf("<body"));
+      const first = /<a\b[^>]*>(.*?)<\/a>/.exec(body);
+      expect(first?.[0]).toContain(`href="#${target}"`);
+      expect(first?.[1]).toBe("Skip to content");
+      expect(body).toContain(`id="${target}"`);
+    }
+  });
 });

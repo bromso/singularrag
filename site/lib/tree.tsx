@@ -23,6 +23,7 @@ export function buildTree(
     name: "singularrag",
     children: [
       { type: "page", name: "Overview", url: "/docs" },
+      { type: "page", name: "Get started", url: "/docs/get-started" },
       ...nav.map(
         (dir): PageTree.Folder => ({
           type: "folder",

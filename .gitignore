@@ -12,3 +12,4 @@ site/.next/
 site/.source/
 site/out/
 site/next-env.d.ts
+site/tsconfig.tsbuildinfo
