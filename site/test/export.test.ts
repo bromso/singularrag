@@ -54,4 +54,21 @@ describe("export of the fixture bundle", () => {
   test("a page shows its body", () => {
     expect(html("docs/terms/run")).toContain("one execution of the engine");
   });
+
+  test("no page links to a Markdown file of the bundle", () => {
+    for (const page of ["docs", "docs/components", "docs/components/engine", "docs/terms/run"]) {
+      const relative = [...html(page).matchAll(/href="([^"]*)"/g)]
+        .map((m) => m[1])
+        .filter((href) => !/^https?:/.test(href) && /\.md(#.*)?$/.test(href));
+      expect(relative).toEqual([]);
+    }
+  });
+
+  test("bundle links carry the base path and lead to pages", () => {
+    const engine = html("docs/components/engine");
+    expect(engine).toContain('href="/base/docs/terms/run/"');
+    expect(engine).toContain('href="/base/docs/schemas/run-shape/"');
+    expect(html("docs")).toContain('href="/base/docs/components/"');
+    expect(html("docs/components")).toContain('href="/base/docs/components/engine/"');
+  });
 });
