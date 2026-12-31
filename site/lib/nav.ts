@@ -26,7 +26,8 @@ export interface NavDir {
 }
 
 const MARKER = "<!-- generated -->";
-const ENTRY = /^\* \[([^\]]+)\]\(([^)]+)\) - (.*)$/;
+// The index generator escapes brackets in a title as \[ and \], so an escaped character counts as part of it.
+const ENTRY = /^\* \[((?:\\.|[^\]\\])+)\]\(([^)]+)\) - (.*)$/;
 
 /** The title and the generated list of an `index.md`. In the root index only the part after the marker counts. */
 export function parseListing(markdown: string): Listing {
@@ -36,7 +37,7 @@ export function parseListing(markdown: string): Listing {
   const entries: NavEntry[] = [];
   for (const line of list.split("\n")) {
     const match = ENTRY.exec(line.trimEnd());
-    if (match) entries.push({ title: match[1], href: match[2], description: match[3] });
+    if (match) entries.push({ title: match[1].replace(/\\([\[\]])/g, "$1"), href: match[2], description: match[3] });
   }
   return { title, entries };
 }
@@ -49,7 +50,16 @@ export function buildNav(read: (file: string) => string | undefined, files: stri
   const root = read("index.md");
   if (root === undefined) throw new Error("index.md does not exist");
 
-  return parseListing(root).entries.map((entry) => {
+  const listed = parseListing(root).entries;
+  const dirs = listed.map((entry) => entry.href.replace(/\/$/, ""));
+  for (const file of files) {
+    if (file === "index.md" || file === "log.md") continue;
+    if (!dirs.includes(file.split("/")[0]) || !file.includes("/")) {
+      throw new Error(`${file} is in no directory that index.md lists`);
+    }
+  }
+
+  return listed.map((entry) => {
     const dir = entry.href.replace(/\/$/, "");
     const indexFile = `${dir}/index.md`;
     const index = read(indexFile);

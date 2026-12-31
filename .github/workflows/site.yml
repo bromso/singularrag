@@ -7,9 +7,6 @@ on:
     paths: ["site/**", "knowledge/**", ".github/workflows/site.yml"]
 permissions:
   contents: read
-concurrency:
-  group: pages
-  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -43,6 +40,10 @@ jobs:
     if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
+    # Only deploys queue behind one another, so a pull-request build never displaces one.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write

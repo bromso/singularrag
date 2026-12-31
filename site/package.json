@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "bun ../knowledge/lint.ts --check && rm -rf .next .source out && next build",
-    "typecheck": "fumadocs-mdx && tsc --noEmit",
+    "typecheck": "fumadocs-mdx && next typegen && tsc --noEmit",
     "test": "bun test"
   },
   "dependencies": {

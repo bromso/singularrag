@@ -8,11 +8,8 @@ import path from "node:path";
 // axe reads the globals when it is imported, so it comes after the registration above.
 const axe = (await import("axe-core")).default;
 
-/**
- * Rules that fire on Fumadocs' own markup only because happy-dom applies no CSS: both responsive
- * headers are in the HTML and a stylesheet hides one. Colour contrast needs layout, which happy-dom lacks.
- */
-const ALLOWED = ["landmark-no-duplicate-banner", "landmark-unique", "color-contrast"];
+/** Colour contrast needs layout, which happy-dom lacks, so the rule cannot run here. */
+const ALLOWED = ["color-contrast"];
 
 /**
  * Findings on elements Fumadocs renders and this site does not control. The on-page contents list
@@ -20,6 +17,11 @@ const ALLOWED = ["landmark-no-duplicate-banner", "landmark-unique", "color-contr
  */
 const FUMADOCS_OWNED: ((rule: string, html: string) => boolean)[] = [
   (rule, html) => rule === "region" && html.startsWith('<div id="nd-toc"'),
+  // Both responsive headers are in the HTML and a stylesheet hides one; happy-dom applies no CSS.
+  (rule, html) =>
+    (rule === "landmark-no-duplicate-banner" || rule === "landmark-unique") && html.startsWith('<header id="nd-subnav"'),
+  // Fumadocs renders each code block as a scrollable, focusable region with no name, so two on a page are not unique.
+  (rule, html) => rule === "landmark-unique" && html.startsWith('<div role="region" tabindex="0"'),
 ];
 
 async function violations(page: string): Promise<string[]> {
@@ -122,10 +124,10 @@ describe("export of the fixture bundle", () => {
 
   test("a concept page shows its type, title, description, tags and sources", () => {
     const engine = html("docs/components/engine");
-    expect(engine).toContain("Component");
+    expect(engine).toMatch(/<p[^>]*>Component<\/p>/);
     expect(engine).toMatch(/<h1[^>]*>Engine<\/h1>/);
     expect(engine).toContain("Runs the fixture");
-    expect(engine).toContain("fixture");
+    expect(engine).toMatch(/<ul aria-label="Tags"[^>]*>.*<li[^>]*>fixture<\/li>.*<li[^>]*>engine<\/li>/);
     expect(engine).toContain('href="https://github.com/bromso/singularrag/blob/main/src/engine.rs"');
   });
 

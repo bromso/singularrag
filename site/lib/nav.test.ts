@@ -46,6 +46,11 @@ describe("parseListing", () => {
     expect(listing.entries[0].description).toBe("Reads [x] - then writes (y)");
   });
 
+  test("reads a title whose brackets the index generator escaped", () => {
+    const listing = parseListing("# T\n\n* [Map \\[v2\\]](map.md) - The map\n");
+    expect(listing.entries).toEqual([{ title: "Map [v2]", href: "map.md", description: "The map" }]);
+  });
+
   test("returns no entries for a file without a list", () => {
     expect(parseListing("# Log\n\n- 2026-10-30 created\n").entries).toEqual([]);
   });
@@ -96,6 +101,15 @@ describe("buildNav", () => {
     const withoutEngine = files.filter((f) => f !== "components/engine.md");
     expect(() => buildNav(readFixture, withoutEngine)).toThrow(
       "components/index.md lists engine.md, which does not exist",
+    );
+  });
+
+  test("fails on a file in a directory the root index does not list", () => {
+    expect(() => buildNav(readFixture, [...files, "extras/x.md"])).toThrow(
+      "extras/x.md is in no directory that index.md lists",
+    );
+    expect(() => buildNav(readFixture, [...files, "loose.md"])).toThrow(
+      "loose.md is in no directory that index.md lists",
     );
   });
 
