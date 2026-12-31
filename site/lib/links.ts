@@ -38,11 +38,39 @@ interface LinkNode {
   children?: LinkNode[];
 }
 
-/** A remark plugin that rewrites the relative links of bundle files and stops the build on a dead one. */
-export function remarkBundleLinks(options: { root: string; pages: ReadonlySet<string> }) {
+/**
+ * A remark plugin that rewrites the relative links of bundle files and stops the build on a dead one.
+ * With `sitePages` (the addresses of the site's own pages) it also checks the `/docs` links that
+ * those pages write, which are already site addresses and are left as written.
+ */
+export function remarkBundleLinks(options: {
+  root: string;
+  pages: ReadonlySet<string>;
+  sitePages?: ReadonlySet<string>;
+}) {
+  const known = new Set([...[...options.pages].map(urlOf), ...(options.sitePages ?? [])]);
+
+  const checkSitePage = (tree: LinkNode, filePath: string) => {
+    const from = path.relative(path.dirname(options.root), filePath).split(path.sep).join("/");
+    const visit = (node: LinkNode) => {
+      if ((node.type === "link" || node.type === "definition") && typeof node.url === "string") {
+        const address = node.url.replace(/[#?].*$/, "").replace(/(.)\/$/, "$1");
+        if ((address === "/docs" || address.startsWith("/docs/")) && !known.has(address)) {
+          const line = node.position?.start.line ?? 0;
+          throw new Error(`${from}:${line} links to ${node.url}, which is no page of the site`);
+        }
+      }
+      for (const child of node.children ?? []) visit(child);
+    };
+    visit(tree);
+  };
+
   return (tree: unknown, file: { path: string }) => {
     const from = path.relative(options.root, file.path).split(path.sep).join("/");
-    if (from.startsWith("..")) return;
+    if (from.startsWith("..")) {
+      if (options.sitePages) checkSitePage(tree as LinkNode, file.path);
+      return;
+    }
 
     const visit = (node: LinkNode) => {
       if ((node.type === "link" || node.type === "definition") && typeof node.url === "string") {

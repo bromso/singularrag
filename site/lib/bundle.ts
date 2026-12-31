@@ -13,3 +13,11 @@ export function bundleFiles(root: string): string[] {
     .filter((file) => file.endsWith(".md") && !file.startsWith("__fixtures__/"))
     .sort();
 }
+
+/** The addresses of the site's own pages: `content/get-started.mdx` is "/docs/get-started". */
+export function sitePages(contentDir = path.resolve("content")): string[] {
+  return readdirSync(contentDir)
+    .filter((name) => /\.mdx?$/.test(name))
+    .map((name) => `/docs/${name.replace(/\.mdx?$/, "")}`)
+    .sort();
+}

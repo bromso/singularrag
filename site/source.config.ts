@@ -1,7 +1,7 @@
 import { pageSchema } from "fumadocs-core/source/schema";
 import { defineConfig, defineDocs } from "fumadocs-mdx/config";
 import { z } from "zod";
-import { bundleFiles, bundleRoot } from "./lib/bundle";
+import { bundleFiles, bundleRoot, sitePages } from "./lib/bundle";
 import { remarkBundleLinks } from "./lib/links";
 
 const stamp = z.object({ by: z.string(), at: z.union([z.string(), z.date()]) });
@@ -39,6 +39,15 @@ const root = bundleRoot();
 
 export default defineConfig({
   mdxOptions: {
-    remarkPlugins: [() => remarkBundleLinks({ root, pages: new Set(bundleFiles(root)) })],
+    remarkPlugins: [
+      () =>
+        remarkBundleLinks({
+          root,
+          pages: new Set(bundleFiles(root)),
+          // The site's own pages link into the repository's bundle, so their links are checked
+          // only when that is the bundle being built, not a fixture.
+          sitePages: process.env.SITE_BUNDLE_DIR === undefined ? new Set(sitePages()) : undefined,
+        }),
+    ],
   },
 });

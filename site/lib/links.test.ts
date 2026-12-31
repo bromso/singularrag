@@ -110,3 +110,33 @@ describe("remarkBundleLinks", () => {
     expect(outside.url).toBe("ghost.md");
   });
 });
+
+describe("remarkBundleLinks on the site's own pages", () => {
+  const plugin = remarkBundleLinks({ root: "/repo/knowledge", pages, sitePages: new Set(["/docs/get-started"]) });
+  const link = (url: string, line = 7) => ({ type: "link", url, position: { start: { line } }, children: [] });
+  const page = { path: "/repo/site/content/get-started.mdx" };
+
+  test("accepts /docs links to bundle pages and site pages, and leaves them as written", () => {
+    const urls = [
+      "/docs",
+      "/docs/",
+      "/docs/components/store",
+      "/docs/components/store#schema",
+      "/docs/terms/",
+      "/docs/log",
+      "/docs/get-started",
+      "/",
+      "https://example.org/docs/ghost",
+    ];
+    const links = urls.map((url) => link(url));
+    plugin({ type: "root", children: links }, page);
+    expect(links.map((l) => l.url)).toEqual(urls);
+  });
+
+  test("fails on a /docs link to no page, naming the file, the line and the link", () => {
+    const tree = { type: "root", children: [{ type: "list", children: [link("/docs/interfaces/cli", 44)] }] };
+    expect(() => plugin(tree, page)).toThrow(
+      "site/content/get-started.mdx:44 links to /docs/interfaces/cli, which is no page of the site",
+    );
+  });
+});

@@ -33,6 +33,7 @@ describe("parseListing", () => {
     expect(listing).toEqual({
       title: "Components",
       entries: [{ title: "Engine", href: "engine.md", description: "Runs the fixture" }],
+      unread: [],
     });
   });
 
@@ -49,6 +50,16 @@ describe("parseListing", () => {
   test("reads a title whose brackets the index generator escaped", () => {
     const listing = parseListing("# T\n\n* [Map \\[v2\\]](map.md) - The map\n");
     expect(listing.entries).toEqual([{ title: "Map [v2]", href: "map.md", description: "The map" }]);
+  });
+
+  test("reports list lines with a link that are not in the generated form", () => {
+    const listing = parseListing("# T\n\n* [A](a.md) - fine\n- [B](b.md) - dash\n* [C](c.md)\n*  [D](d.md) - two spaces\n");
+    expect(listing.entries.map((e) => e.href)).toEqual(["a.md"]);
+    expect(listing.unread).toEqual(["- [B](b.md) - dash", "* [C](c.md)", "*  [D](d.md) - two spaces"]);
+  });
+
+  test("ignores list lines before the marker of the root index", () => {
+    expect(parseListing(`- [x](x.md)\n${ROOT}`).unread).toEqual([]);
   });
 
   test("returns no entries for a file without a list", () => {
@@ -110,6 +121,14 @@ describe("buildNav", () => {
     );
     expect(() => buildNav(readFixture, [...files, "loose.md"])).toThrow(
       "loose.md is in no directory that index.md lists",
+    );
+  });
+
+  test("fails on an index entry it cannot read, quoting the line and the expected form", () => {
+    const read = (file: string) =>
+      file === "components/index.md" ? "# Components\n\n- [Engine](engine.md) - Runs the fixture\n" : readFixture(file);
+    expect(() => buildNav(read, files)).toThrow(
+      'components/index.md has an entry that cannot be read: "- [Engine](engine.md) - Runs the fixture". Write it as "* [Title](file.md) - description"',
     );
   });
 

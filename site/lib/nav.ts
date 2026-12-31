@@ -11,6 +11,8 @@ export interface NavEntry {
 export interface Listing {
   title: string;
   entries: NavEntry[];
+  /** List lines that carry a link but are not in the generated form, so they are no entry. */
+  unread: string[];
 }
 
 export interface NavPage {
@@ -29,17 +31,29 @@ const MARKER = "<!-- generated -->";
 // The index generator escapes brackets in a title as \[ and \], so an escaped character counts as part of it.
 const ENTRY = /^\* \[((?:\\.|[^\]\\])+)\]\(([^)]+)\) - (.*)$/;
 
+const LIST_LINK = /^\s*[-*+]\s+\[/;
+
+function mustBeRead(file: string, listing: Listing): void {
+  if (listing.unread.length === 0) return;
+  throw new Error(
+    `${file} has an entry that cannot be read: "${listing.unread[0]}". Write it as "* [Title](file.md) - description"`,
+  );
+}
+
 /** The title and the generated list of an `index.md`. In the root index only the part after the marker counts. */
 export function parseListing(markdown: string): Listing {
   const title = /^# (.+)$/m.exec(markdown)?.[1].trim() ?? "";
   const at = markdown.indexOf(MARKER);
   const list = at === -1 ? markdown : markdown.slice(at + MARKER.length);
   const entries: NavEntry[] = [];
-  for (const line of list.split("\n")) {
-    const match = ENTRY.exec(line.trimEnd());
+  const unread: string[] = [];
+  for (const raw of list.split("\n")) {
+    const line = raw.trimEnd();
+    const match = ENTRY.exec(line);
     if (match) entries.push({ title: match[1].replace(/\\([\[\]])/g, "$1"), href: match[2], description: match[3] });
+    else if (LIST_LINK.test(line)) unread.push(line.trim());
   }
-  return { title, entries };
+  return { title, entries, unread };
 }
 
 /**
@@ -50,7 +64,9 @@ export function buildNav(read: (file: string) => string | undefined, files: stri
   const root = read("index.md");
   if (root === undefined) throw new Error("index.md does not exist");
 
-  const listed = parseListing(root).entries;
+  const rootListing = parseListing(root);
+  mustBeRead("index.md", rootListing);
+  const listed = rootListing.entries;
   const dirs = listed.map((entry) => entry.href.replace(/\/$/, ""));
   for (const file of files) {
     if (file === "index.md" || file === "log.md") continue;
@@ -66,6 +82,7 @@ export function buildNav(read: (file: string) => string | undefined, files: stri
     if (index === undefined) throw new Error(`${indexFile} does not exist`);
 
     const listing = parseListing(index);
+    mustBeRead(indexFile, listing);
     const concepts = files.filter((f) => f.startsWith(`${dir}/`) && f !== indexFile);
     for (const listed of listing.entries) {
       if (!concepts.includes(`${dir}/${listed.href}`)) {
