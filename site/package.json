@@ -1,0 +1,33 @@
+{
+  "name": "site",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "bun ../knowledge/lint.ts --check && rm -rf .next .source out && next build",
+    "typecheck": "fumadocs-mdx && tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "fumadocs-core": "~16.8.12",
+    "fumadocs-mdx": "^14.3.2",
+    "fumadocs-ui": "~16.8.12",
+    "next": "^16.5.3",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "zod": "^4.6.0"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "^21.0.4",
+    "@tailwindcss/postcss": "^4.3.0",
+    "@types/bun": "^1.4.2",
+    "@types/mdx": "^2.0.0",
+    "@types/node": "25.6.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "axe-core": "^4.14.1",
+    "tailwindcss": "^4.3.0",
+    "typescript": "^5.9.0"
+  }
+}

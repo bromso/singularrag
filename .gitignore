@@ -8,3 +8,7 @@ eval/runs/*
 !eval/runs/*/
 eval/runs/*/*
 !eval/runs/*/summary.md
+site/.next/
+site/.source/
+site/out/
+site/next-env.d.ts
