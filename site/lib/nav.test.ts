@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { buildNav, parseListing } from "./nav";
+import { buildNav, loadNav, parseListing } from "./nav";
 
 const fixture = path.resolve(import.meta.dir, "../../knowledge/__fixtures__/conformant/knowledge");
 const readFixture = (file: string) => {
@@ -102,5 +102,13 @@ describe("buildNav", () => {
   test("fails when a directory has no index", () => {
     const read = (file: string) => (file === "terms/index.md" ? undefined : readFixture(file));
     expect(() => buildNav(read, files)).toThrow("terms/index.md does not exist");
+  });
+});
+
+describe("loadNav", () => {
+  test("reads a bundle folder from disk", () => {
+    const nav = loadNav(fixture);
+    expect(nav.map((d) => d.dir)).toEqual(["components", "schemas", "interfaces", "runbooks", "decisions", "terms"]);
+    expect(nav[5].pages[0].slug).toBe("run");
   });
 });

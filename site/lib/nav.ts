@@ -1,3 +1,7 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { bundleFiles, bundleRoot } from "./bundle";
+
 export interface NavEntry {
   title: string;
   href: string;
@@ -74,4 +78,14 @@ export function buildNav(read: (file: string) => string | undefined, files: stri
       })),
     };
   });
+}
+
+/** The navigation of the bundle folder on disk. */
+export function loadNav(root: string = bundleRoot()): NavDir[] {
+  const read = (file: string) => {
+    const full = path.join(root, file);
+    return existsSync(full) ? readFileSync(full, "utf8") : undefined;
+  };
+  const concepts = bundleFiles(root).filter((file) => file !== "index.md" && file !== "log.md");
+  return buildNav(read, concepts);
 }
