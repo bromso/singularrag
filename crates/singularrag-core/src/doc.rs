@@ -48,26 +48,35 @@ pub struct Own {
     pub children: Vec<usize>,
 }
 
-/// `span` minus `cuts`, in order, without the pieces that hold only whitespace.
+/// `span` minus `kids` and `skip`, in order, without the pieces that hold only
+/// whitespace. `kids` are the subsections with a tag of their own; one that starts
+/// inside an earlier one belongs to that one and is not listed as a child here.
+/// `skip` is cut without being a child (front matter).
 fn own_of(
     tag: usize,
     source: &str,
     span: (usize, usize),
-    cuts: &[(usize, usize)],
-    front: usize,
+    kids: &[(usize, usize)],
+    skip: &[(usize, usize)],
 ) -> Own {
     let (start, end) = (span.0, span.1.min(source.len()));
-    let mut cuts: Vec<(usize, usize)> = cuts
+    let mut cuts: Vec<(usize, usize, bool)> = kids
         .iter()
-        .map(|&(s, e)| (s.clamp(start, end), e.clamp(start, end)))
-        .filter(|&(s, e)| e > s)
+        .map(|&(s, e)| (s, e, true))
+        .chain(skip.iter().map(|&(s, e)| (s, e, false)))
+        .map(|(s, e, kid)| (s.clamp(start, end), e.clamp(start, end), kid))
+        .filter(|&(s, e, _)| e > s)
         .collect();
     cuts.sort();
     let mut ranges = Vec::new();
+    let mut children = Vec::new();
     let mut at = start;
-    for &(s, e) in &cuts {
+    for &(s, e, kid) in &cuts {
         if s > at {
             ranges.push((at, s));
+        }
+        if kid && s >= at {
+            children.push(s);
         }
         at = at.max(e);
     }
@@ -75,7 +84,6 @@ fn own_of(
         ranges.push((at, end));
     }
     ranges.retain(|&(s, e)| !source[s..e].trim().is_empty());
-    let children = cuts.iter().skip(front).map(|&(s, _)| s).collect();
     Own {
         tag,
         ranges,
@@ -250,7 +258,7 @@ pub fn extract(lang: Language, source: &str, stem: &str) -> Result<DocExtract> {
             let mut d = DocExtract::default();
             d.tags.push(document_tag(stem, source));
             d.bodies.push((0, source.to_string()));
-            d.owns.push(own_of(0, source, (0, source.len()), &[], 0));
+            d.owns.push(own_of(0, source, (0, source.len()), &[], &[]));
             mentions_in(source, 0, source, &mut d.mentions);
             Ok(d)
         }
@@ -313,12 +321,9 @@ fn markdown(source: &str, stem: &str) -> Result<DocExtract> {
     cuts.extend(own_sections.iter().copied());
     d.bodies.insert(0, (0, blank(source, 0, &cuts)));
     // What the document itself owns: the preamble, minus front matter and sections.
-    // Front matter sorts first (it opens the file), so it is not counted as a child.
-    let mut doc_cuts = front.clone();
-    doc_cuts.extend(own_sections.iter().copied());
     d.owns.insert(
         0,
-        own_of(0, source, (0, source.len()), &doc_cuts, front.len()),
+        own_of(0, source, (0, source.len()), &own_sections, &front),
     );
     let prose = blank(source, 0, &fences);
     mentions_in(&prose, 0, source, &mut d.mentions);
@@ -408,7 +413,7 @@ fn walk_sections(
             cuts.push((child.start_byte(), child.end_byte()));
             let nested = nested_ranges(&kids, i + 1, end, n.end_byte());
             d.owns
-                .push(own_of(idx, source, (child.start_byte(), end), &nested, 0));
+                .push(own_of(idx, source, (child.start_byte(), end), &nested, &[]));
             cuts.extend(nested);
             d.bodies.push((
                 idx,
@@ -457,7 +462,7 @@ fn walk_sections(
             source,
             (child.start_byte(), end),
             &child_own,
-            0,
+            &[],
         ));
         let mut cuts: Vec<(usize, usize)> = fences.to_vec();
         cuts.extend(child_own);
@@ -515,7 +520,7 @@ fn html(source: &str, stem: &str) -> Result<DocExtract> {
     let mut body = String::new();
     text_of(tree.root_node(), source, &mut body);
     d.bodies.push((0, body));
-    d.owns.push(own_of(0, source, (0, source.len()), &[], 0));
+    d.owns.push(own_of(0, source, (0, source.len()), &[], &[]));
     let mut stack = vec![tree.root_node()];
     while let Some(n) = stack.pop() {
         if n.kind() == "element" {
@@ -540,8 +545,13 @@ fn html(source: &str, stem: &str) -> Result<DocExtract> {
                         txt.clone(),
                     ));
                     d.bodies.push((idx, txt.clone()));
-                    d.owns
-                        .push(own_of(idx, source, (n.start_byte(), n.end_byte()), &[], 0));
+                    d.owns.push(own_of(
+                        idx,
+                        source,
+                        (n.start_byte(), n.end_byte()),
+                        &[],
+                        &[],
+                    ));
                 }
                 if let Some(id) = attr(st, "id", source) {
                     let idx = d.tags.len();
@@ -554,8 +564,13 @@ fn html(source: &str, stem: &str) -> Result<DocExtract> {
                         format!("<{tag_name} id=\"{id}\">"),
                     ));
                     d.bodies.push((idx, txt));
-                    d.owns
-                        .push(own_of(idx, source, (n.start_byte(), n.end_byte()), &[], 0));
+                    d.owns.push(own_of(
+                        idx,
+                        source,
+                        (n.start_byte(), n.end_byte()),
+                        &[],
+                        &[],
+                    ));
                 }
             }
         }

@@ -337,8 +337,62 @@ pub struct CheckReport {
     pub changed: usize,
     pub not_indexed: usize,
     pub truncated: usize,
-    /// One line per symbol whose passage is not an exact, ordered slice of its file.
+    /// Markdown files whose sections were checked to cover the file once.
+    pub tiled: usize,
+    /// One line per symbol whose passage is not an exact, ordered slice of its file,
+    /// and per Markdown file whose sections overlap or leave text to no one.
     pub failures: Vec<String>,
+}
+
+/// Where a Markdown file's front matter ends: it opens the file with `---` or `+++`
+/// and runs through the next line that repeats the fence.
+fn front_matter_end(source: &str) -> usize {
+    let Some(fence) = ["---", "+++"].into_iter().find(|f| {
+        source
+            .strip_prefix(f)
+            .is_some_and(|r| r.starts_with('\n') || r.starts_with("\r\n"))
+    }) else {
+        return 0;
+    };
+    let mut at = source.find('\n').map_or(source.len(), |i| i + 1);
+    while at < source.len() {
+        let end = source[at..].find('\n').map_or(source.len(), |i| at + i + 1);
+        if source[at..end].trim_end() == fence {
+            return end;
+        }
+        at = end;
+    }
+    0
+}
+
+/// `None` when every byte of a Markdown file that is not whitespace and not front
+/// matter belongs to exactly one section (or to the document); else what is wrong.
+fn tiling_fault(source: &str, stem: &str) -> Option<String> {
+    let d = crate::doc::extract(Language::Markdown, source, stem).ok()?;
+    let mut owners = vec![0u8; source.len()];
+    for own in &d.owns {
+        for &(s, e) in &own.ranges {
+            for o in &mut owners[s..e] {
+                *o = o.saturating_add(1);
+            }
+        }
+    }
+    let front = front_matter_end(source);
+    let starts = line_starts(source);
+    for (i, b) in source.bytes().enumerate() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        let want = u8::from(i >= front);
+        if owners[i] != want {
+            return Some(format!(
+                "line {} is owned {} times, expected {want}",
+                line_at(&starts, i),
+                owners[i]
+            ));
+        }
+    }
+    None
 }
 
 /// Reads every indexed symbol and checks that each span is a byte-exact slice of its
@@ -357,6 +411,32 @@ pub fn check_all(store: &Store, ws: &Workspace) -> Result<CheckReport> {
             .collect::<std::result::Result<_, _>>()?;
         v
     };
+    let files: Vec<String> = {
+        let mut stmt = store
+            .conn()
+            .prepare("SELECT path FROM files WHERE skipped_reason IS NULL ORDER BY path")?;
+        let v = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        v
+    };
+    for path in files {
+        if Language::from_path(&path) != Some(Language::Markdown) {
+            continue;
+        }
+        let Some(source) = resolve(ws, &path)
+            .ok()
+            .and_then(|a| std::fs::read_to_string(a).ok())
+        else {
+            continue;
+        };
+        let base = path.rsplit('/').next().unwrap_or(&path);
+        let stem = base.rsplit_once('.').map_or(base, |(s, _)| s);
+        rep.tiled += 1;
+        if let Some(fault) = tiling_fault(&source, stem) {
+            rep.failures.push(format!("{path}: {fault}"));
+        }
+    }
     let mut cache: Option<(String, Vec<u8>)> = None;
     for (path, name, line_start, line_end) in rows {
         let p = match read(store, ws, &path, &name, line_start)? {
@@ -518,6 +598,21 @@ mod tests {
         let p = get(&store, &ws, "docs/guide.md", "Empty parent");
         assert_eq!(texts(&p), ["# Empty parent"]);
         assert_eq!(gaps(&p), [("Only child", 24)]);
+    }
+
+    #[test]
+    fn a_subsection_of_a_subsection_is_not_marked_in_the_grandparent() {
+        // tree-sitter-md keeps every setext heading that follows other content as a
+        // sibling, so the h2 below sits beside its own h1 in the tree.
+        let src =
+            "# Top\n\nIntro.\n\nChapter\n=======\n\nChapter text.\n\nPart\n----\n\nPart text.\n";
+        let (_d, store, ws) = setup(&[("s.md", src)]);
+        assert_eq!(gaps(&get(&store, &ws, "s.md", "Top")), [("Chapter", 5)]);
+        assert_eq!(gaps(&get(&store, &ws, "s.md", "Chapter")), [("Part", 10)]);
+        assert_eq!(
+            texts(&get(&store, &ws, "s.md", "Part")),
+            ["Part\n----\n\nPart text."]
+        );
     }
 
     #[test]
@@ -748,7 +843,10 @@ mod tests {
         let (store, ws) = index(d.path());
         let rep = check_all(&store, &ws).unwrap();
         assert!(rep.failures.is_empty(), "{:#?}", rep.failures);
-        assert!(rep.read > 40 && rep.withheld > 5, "{rep:?}");
+        assert!(
+            rep.read > 40 && rep.withheld > 5 && rep.tiled >= 2,
+            "{rep:?}"
+        );
         assert_eq!((rep.changed, rep.not_indexed), (0, 0), "{rep:?}");
     }
 
@@ -764,12 +862,13 @@ mod tests {
         let ws = Workspace::open(dir).unwrap();
         let rep = check_all(&store, &ws).unwrap();
         println!(
-            "PASSAGE_CHECK read={} withheld={} changed={} not_indexed={} truncated={} failures={}",
+            "PASSAGE_CHECK read={} withheld={} changed={} not_indexed={} truncated={} tiled={} failures={}",
             rep.read,
             rep.withheld,
             rep.changed,
             rep.not_indexed,
             rep.truncated,
+            rep.tiled,
             rep.failures.len()
         );
         for f in rep.failures.iter().take(20) {
