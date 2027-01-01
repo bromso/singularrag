@@ -21,6 +21,7 @@ pub mod knowledge;
 pub mod lang;
 pub mod map;
 pub mod models;
+pub mod passage;
 pub mod rank;
 pub mod schema;
 pub mod secrets;
