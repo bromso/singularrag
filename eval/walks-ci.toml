@@ -2,7 +2,7 @@
 # mini fixture (`fixture::write_docs_mini`), plus the schema fixture (`fixture::write_schema_mini`),
 # the checked-in prose extraction loaded with --extraction, no model. Two for locate, two for
 # process, three for connection (an entity start, a symbol start, and a schema start), two for
-# change: nine walks.
+# change, and the records fixture (`fixture::write_records_mini`) with four more: thirteen walks.
 budget = 4096
 
 [[walk]]
@@ -66,3 +66,31 @@ id = "C9"
 kind = "change"
 patch = "patches/ci-schema.patch"
 gold = ["prisma/schema.prisma::website"]
+
+# The records fixture (`fixture::write_records_mini`): inferred types and fields as symbols
+# (inferred-types spec §4).
+
+[[walk]]
+id = "C10"
+kind = "locate"
+query = "which record holds an invoice with its customer and total"
+gold = ["fixtures/invoices.json::Invoice"]
+
+[[walk]]
+id = "C11"
+kind = "locate"
+query = "where is the invoice due date recorded"
+gold = ["fixtures/invoices.json::Invoice.due_date"]
+
+[[walk]]
+id = "C12"
+kind = "connection"
+from = "fixtures/invoices.json::Invoice"
+hops = 1
+gold = ["src/billing/load.ts::loadInvoices"]
+
+[[walk]]
+id = "C13"
+kind = "change"
+patch = "patches/ci-records.patch"
+gold = ["fixtures/invoices.json::Invoice"]

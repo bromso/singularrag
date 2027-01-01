@@ -765,6 +765,7 @@ fn walk_runs_all_four_kinds_on_the_fixtures_without_a_model() {
     singularrag_core::fixture::write_docs_mini(dir.path());
     singularrag_core::fixture::write_prose(dir.path());
     singularrag_core::fixture::write_schema_mini(dir.path());
+    singularrag_core::fixture::write_records_mini(dir.path());
     // the change walk needs a git checkout: init and commit the fixture
     for args in [
         vec!["init", "-q"],
@@ -806,19 +807,19 @@ fn walk_runs_all_four_kinds_on_the_fixtures_without_a_model() {
         .assert()
         .success();
     let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
-    assert!(stdout.lines().any(|l| l == "walks 2/2 locate"), "{stdout}");
+    assert!(stdout.lines().any(|l| l == "walks 4/4 locate"), "{stdout}");
     assert!(stdout.lines().any(|l| l == "walks 2/2 process"), "{stdout}");
     assert!(
-        stdout.lines().any(|l| l == "walks 3/3 connection"),
+        stdout.lines().any(|l| l == "walks 4/4 connection"),
         "{stdout}"
     );
-    assert!(stdout.lines().any(|l| l == "walks 2/2 change"), "{stdout}");
+    assert!(stdout.lines().any(|l| l == "walks 3/3 change"), "{stdout}");
     // the implemented-by link resolved for real, not by accident
     assert!(
         !stdout.contains("not among the steps' implemented-by links"),
         "{stdout}"
     );
-    assert!(stdout.ends_with("walks 9/9\n"), "{stdout}");
+    assert!(stdout.ends_with("walks 13/13\n"), "{stdout}");
     // the checkout is clean again after the change walk
     let st = std::process::Command::new("git")
         .arg("-C")

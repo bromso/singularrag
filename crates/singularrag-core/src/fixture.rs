@@ -336,3 +336,89 @@ export function touchSession(id: string) {
         "# Data model\n\n## Recording a visit\n\nWhen a visitor opens a page, the tracker script posts to the collect endpoint. The collector looks up the website row by its tracking id, then writes one row to the `website_event` table with the URL path and the event name. Reports read `website_event` through `getWebsiteDateRange`.\n",
     );
 }
+
+/// Record files (inferred-types spec §4): a JSON array with a nested object, an optional
+/// field and a null; an object holding two arrays; a JSON Lines log; a settings file and
+/// a translations file, which are not records; code that names a record file in a string
+/// inside a function, and code that imports one; and a document naming a type.
+pub fn write_records_mini(root: &Path) {
+    w(
+        root,
+        "fixtures/invoices.json",
+        r#"[
+  {
+    "id": 1001,
+    "customer": { "name": "Ada Ltd", "vat_number": "SE5560001" },
+    "total": 1250.5,
+    "due_date": "2026-03-01T00:00:00Z",
+    "reminder_sent": null
+  },
+  {
+    "id": 1002,
+    "customer": { "name": "Bo AB", "vat_number": "SE5560002" },
+    "total": 80,
+    "due_date": "2026-03-15T00:00:00Z",
+    "reminder_sent": "2026-03-20T00:00:00Z",
+    "credit_note": "CN-7"
+  }
+]
+"#,
+    );
+    w(
+        root,
+        "data/seed.json",
+        r#"{
+  "version": 3,
+  "plans": [
+    { "code": "basic", "monthly_price": 9 },
+    { "code": "team", "monthly_price": 29 }
+  ],
+  "coupons": [
+    { "code": "SPRING", "percent_off": 20 }
+  ]
+}
+"#,
+    );
+    w(
+        root,
+        "logs/deliveries.jsonl",
+        "{\"invoice\": 1001, \"channel\": \"email\", \"delivered\": true}\n{\"invoice\": 1002, \"channel\": \"post\", \"delivered\": false, \"failure\": \"returned\"}\n",
+    );
+    w(
+        root,
+        "config/billing.json",
+        "{\n  \"currency\": \"SEK\",\n  \"reminders\": { \"after_days\": 5 }\n}\n",
+    );
+    w(
+        root,
+        "locales/sv.json",
+        "{\n  \"invoice\": \"Faktura\",\n  \"paid\": \"Betald\"\n}\n",
+    );
+    w(
+        root,
+        "src/billing/load.ts",
+        r#"export function loadInvoices(read: (path: string) => string) {
+  return JSON.parse(read("fixtures/invoices.json"));
+}
+
+export function overdue(today: string, dueDates: string[]) {
+  return dueDates.filter((d) => d < today);
+}
+"#,
+    );
+    w(
+        root,
+        "src/billing/seed.ts",
+        r#"import seed from "../../data/seed.json";
+
+export function planCodes() {
+  return seed.plans.map((p) => p.code);
+}
+"#,
+    );
+    w(
+        root,
+        "docs/billing.md",
+        "# Billing\n\n## Invoices\n\nEach `Invoice` has a customer, a total and a due date. A reminder goes out after the due date.\n",
+    );
+}
