@@ -1,4 +1,4 @@
-import type { BlastResult, EntitiesPayload, EntityDetail, EntitySearchPayload, GraphPayload, MapConfig, MapDoc, ProcessesPayload, ProcessParams, QueryResult, RetrievalDetail, RetrievalSummary, SkippedFile, Status, TreeFile } from "./types";
+import type { BlastResult, PassageResult, EntitiesPayload, EntityDetail, EntitySearchPayload, GraphPayload, MapConfig, MapDoc, ProcessesPayload, ProcessParams, QueryResult, RetrievalDetail, RetrievalSummary, SkippedFile, Status, TreeFile } from "./types";
 
 export class ApiError extends Error {
   /** `current` carries the server's document on a 409 so the caller can reload from it. */
@@ -78,5 +78,6 @@ export const api = {
   entityDetail: (id: number) => req<EntityDetail>("GET", `/entities/${id}`),
   processes: (params: ProcessParams = {}) => req<ProcessesPayload>("GET", `/processes${processQuery(params)}`),
   blast: (path: string, symbol: string) => req<BlastResult>("GET", `/blast?path=${encodeURIComponent(path)}&symbol=${encodeURIComponent(symbol)}`),
+  passage: (path: string, name: string, line: number) => req<PassageResult>("GET", `/passage?path=${encodeURIComponent(path)}&name=${encodeURIComponent(name)}&line=${line}`),
   query: (query: string, budget: number) => req<QueryResult>("POST", "/query", { query, budget }),
 };

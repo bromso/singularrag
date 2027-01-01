@@ -63,3 +63,11 @@ export type ProcessParams = { q?: string; role?: string; offset?: number; limit?
 export type EntitySearchPayload = { entities: Entity[] };
 /** One entity with every relation it is either end of, every mention, and a process's steps. */
 export type EntityDetail = { entity: Entity; relations: Relation[]; mentions: Mention[]; steps?: Step[] | null };
+/** One piece of a passage: an exact slice of the file, or the place of a subsection with a symbol of its own. */
+export type PassagePart =
+  | { type: "text"; line_start: number; line_end: number; text: string }
+  | { type: "gap"; name: string; line: number };
+/** A symbol's text as it is on disk; `total_lines` exceeds what is shown when `truncated`. */
+export type Passage = { path: string; name: string; kind: string; parts: PassagePart[]; tokens: number; truncated: boolean; total_lines: number };
+/** The text, or why none is shown: the file changed since indexing, the symbol is not indexed, or it holds data or config values. */
+export type PassageResult = Passage | { unavailable: "changed" | "not_indexed" | "withheld" };

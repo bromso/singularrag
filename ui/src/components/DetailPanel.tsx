@@ -6,9 +6,10 @@ import { PROSE_KINDS } from "@/lib/entities";
 import { reasonsToSentences } from "@/lib/reasons";
 import { agentNoteFor, boundariesOf, boundaryNames, isExcluded, isPinned, noteFor } from "@/lib/mapEdits";
 import { EntityList, EntityView, SymbolKnowledge, type FocusEntity, type FocusSection } from "./EntityView";
+import { PassageText, type LoadPassage } from "./PassageText";
 import type { GridRow, TreeRow } from "./RepoTree";
 
-export function DetailPanel({ row: focused, map, entities, onFocusEntity, onFocusSection, onPin, onExclude, onNote, onRemoveAgentNote, blast, blastLoading, onToggleBlast, expandedPath, onToggleExpand, onAddBoundary, onRemoveBoundary }: {
+export function DetailPanel({ row: focused, map, entities, onFocusEntity, onFocusSection, onPin, onExclude, onNote, onRemoveAgentNote, blast, blastLoading, onToggleBlast, expandedPath, onToggleExpand, onAddBoundary, onRemoveBoundary, passage }: {
   row: TreeRow | null; map: MapConfig;
   onPin: (path: string, symbol?: string) => void; onExclude: (path: string) => void; onNote: (path: string, symbol: string | undefined, text: string) => void;
   onRemoveAgentNote: (path: string, symbol?: string) => void;
@@ -16,6 +17,8 @@ export function DetailPanel({ row: focused, map, entities, onFocusEntity, onFocu
   expandedPath: string | null; onToggleExpand: (path: string) => void;
   onAddBoundary: (name: string, path: string) => void; onRemoveBoundary: (name: string, path: string) => void;
   entities: EntitiesPayload | null; onFocusEntity: FocusEntity; onFocusSection: FocusSection;
+  /** How a symbol's text is loaded, and the index version it is loaded for. Without it no text is shown. */
+  passage?: { load: LoadPassage; version: string };
 }) {
   // A focused entity has its own view; the hooks below (the note draft) are about a file or symbol.
   const row = focused?.kind === "entity" ? null : focused;
@@ -79,6 +82,11 @@ export function DetailPanel({ row: focused, map, entities, onFocusEntity, onFocu
       {row.kind === "symbol" && row.symbol.symbol.kind === "column" && <MemberParent row={row} label="Table" onFocusSection={onFocusSection} />}
       {row.kind === "symbol" && row.symbol.symbol.kind === "type" && <Members row={row} member="field" heading="Fields" empty="No fields." inferred onFocusSection={onFocusSection} />}
       {row.kind === "symbol" && row.symbol.symbol.kind === "field" && <MemberParent row={row} label="Type" inferred onFocusSection={onFocusSection} />}
+      {row.kind === "symbol" && passage && (
+        <PassageText path={row.path} name={row.symbol.symbol.name} line={row.symbol.symbol.line_start} version={passage.version} load={passage.load}
+          // Two headings can share a name: the subsection is the one that starts on the gap's line.
+          onGap={(g) => onFocusSection(row.path, g.name, row.file.symbols.find((x) => x.symbol.name === g.name && x.symbol.line_start === g.line)?.symbol.id)} />
+      )}
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" aria-pressed={isPinned(map, row.path, symbol)} onClick={() => onPin(row.path, symbol)}>
           {isPinned(map, row.path, symbol) ? "Unpin" : symbol ? "Pin symbol" : "Pin file"}
