@@ -635,6 +635,50 @@ The final review found two more defects, fixed on the branch before these number
 
 **Binary.** `cargo build -p singularrag --release --locked`: 17.3 MB on `main`, 23.5 MB on this branch.
 
+### Rendering phase 1: read the passage, 2027-01-01 (rendering-v0)
+
+Selecting a section or a symbol in the UI shows its text, read from disk as exact slices (spec `docs/plans/2027-01-01-rendering-phase-1-design.md`). Ranking, the index and the MCP tools do not change, so this phase adds no walk kind. Its own check reads every indexed symbol and asserts that each span is a byte-exact slice of its file, in order, inside the symbol's lines, and that the sections of every Markdown file cover it exactly once outside front matter.
+
+Each corpus was copied to a scratch folder and indexed there with this branch's release binary; the working checkouts were not touched.
+
+| corpus | symbols read | withheld | cut at 400 lines | Markdown files checked for coverage | failures |
+|---|---:|---:|---:|---:|---:|
+| umami `ec0ff50` | 4,581 | 77,001 | 6 | 10 | 0 |
+| hono `098e119` | 2,219 | 650 | 5 | 9 | 0 |
+| handbook `7cf88f9` | 1,099 | 0 | 0 | 68 | 0 |
+| repo `0c2ed54` | 1,315 | 545 | 9 | 22 | 0 |
+
+No file read as changed or as not indexed. Withheld symbols are config keys, inferred types and fields, and the document symbol of a data file; umami's 77,001 are almost all JSON keys.
+
+The corpus check found nothing. A test written for the gap markers did: a setext heading nested under another setext heading was marked as a subsection in both its parent and its grandparent. Fixed on the branch before the numbers above were taken.
+
+**The gate.** Every walk file and the tier-one sets at 4096, `main` (`97a4c87`) against this branch, each on its own scratch copy. Every report is identical line for line, seeds on and seeds off.
+
+| | main, seeds on | branch, seeds on | main, seeds off | branch, seeds off |
+|---|---|---|---|---|
+| `walks-umami.toml` N/12 | 12/12 | 12/12 | 12/12 | 12/12 |
+| `walks-hono.toml` N/12 | 8/12 | 8/12 | 8/12 | 8/12 |
+| `walks-handbook.toml` N/12 | 12/12 | 12/12 | 11/12 | 11/12 |
+| `walks-repo.toml` N/16 | 12/16 | 12/16 | 12/16 | 12/16 |
+
+| tier one at 4096 | main, seeds on | branch, seeds on | main, seeds off | branch, seeds off |
+|---|---|---|---|---|
+| hono, `questions.toml` | 0.771 | 0.771 | 0.771 | 0.771 |
+| repo, `questions-prose.toml` (16 questions) | 1.000 | 1.000 | 0.812 | 0.812 |
+| repo, `questions-docs.toml` | 0.694 | 0.694 | 0.778 | 0.778 |
+
+The recorded value of the docs set, seeds on, is **0.694** from the merge of the inferred types on. The 0.736 above it in this file is history.
+
+The two extracted corpora kept their extraction under both binaries: 3,003 entities and 3,595 steps in the handbook, 1,174 and 1,329 in the repo corpus.
+
+**Binary.** `cargo build -p singularrag --release --locked`: 24,533,264 bytes on `main`, 24,583,520 on this branch.
+
+**Not measured.** Whether reading the text helps a person answer a question. Phase 2 of the rendering plan adds the walk kind that can say so.
+
+```
+SINGULARRAG_PASSAGE_CORPUS=<indexed scratch copy> cargo test --release -p singularrag-core --lib passage_check_on_a_corpus -- --ignored --nocapture
+```
+
 ## Tier two
 
 *Retired as a release gate 2026-10-12 (walks design): five runs on three corpora, the last on the GitLab handbook with both conditions at 1.00, showed that an agent with grep does not need the map; the runs below stay as the record, the harness stays for anyone measuring an agent, and no release is judged by it. The gate is tier one plus the walks.*

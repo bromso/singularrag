@@ -1,5 +1,6 @@
 # Log
 
+- 2027-01-01 a new component, passage: a selected symbol's text is read from disk as exact slices and served by `GET /api/passage`; extraction reports each section's own ranges beside its body
 - 2027-01-01 record-like JSON and JSON Lines files get inferred `type` and `field` symbols; JSON files are read in the first pass and stamped with the inference rule; a new decision, inferred types as symbols
 - 2026-12-31 the bundle is published as a site from `site/`, read in place; the maintenance runbook lists the site's checks
 - 2026-12-29 steps of a process stay grouped by file; `index_version` covers the vocabulary stamp; the store rebuild is one transaction and a file without a version is rebuilt; extraction and steps answers are cached per extract model, recorded in meta `extract_model`

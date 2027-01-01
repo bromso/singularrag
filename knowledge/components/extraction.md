@@ -25,7 +25,7 @@ Name what a file defines and what it mentions, with line numbers and a one-line 
 - `Language::from_path(path)`: the language for an extension, or `None`, which the indexer records as `unsupported-language`.
 - `is_document()`, `is_schema()`: the category. A language that is neither is code.
 - `extract_tags(language, source)`: the tags of any category. For a document it passes an empty stem, so the `document` tag has no name; the indexer calls `doc::extract` with the stem instead.
-- `doc::extract(language, source, stem)`: `tags`, `bodies` and `mentions` of a document.
+- `doc::extract(language, source, stem)`: `tags`, `bodies` and `mentions` of a document, and `owns`: for each section of a Markdown, HTML or text file, the byte ranges of the source it owns and where its direct subsections start. The [passage](passage.md) reads text through `owns`; nothing in the index is built from it.
 - `schema::extract(language, source)`: `tags` and `aliases` of a schema file.
 - `schema::table_mentions(language, source, vocabulary)`: where code names a table.
 

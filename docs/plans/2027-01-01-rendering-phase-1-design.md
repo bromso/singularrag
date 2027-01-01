@@ -140,3 +140,26 @@ Budgets, excerpts and the ladder (phase 2). Saving or re-checking evidence (phas
 
 - Whether 400 lines is the right cut; to be judged after reading real sections.
 - Whether the file read can always happen outside the store lock, given that the hash comes from the store.
+
+## Amendments from the build (2027-01-01)
+
+The owner approved the four sections in conversation and was away when this file and the plan were written, so neither was reviewed in writing before the build. What the build changed or settled:
+
+- **`Span` carries `byte_start`.** The gate needs it to prove that a span is a slice of the file. The route does not serve it.
+- **A file that is gone answers `Changed`.** Only a path that resolves outside its root answers `NotIndexed`.
+- **A gap names a direct subsection only.** The Markdown parser keeps a setext heading that follows other content inside the section before it, so its gap appears there. The stored bodies already follow that shape.
+- **An HTML section owns its heading element.** That is the span the index records for it.
+- **A stale answer is dropped, not cancelled.** The UI's request helper takes no abort signal.
+- **The Text region sits after the knowledge and member lists** and before the pin buttons: below the reasons and above the notes, as designed.
+- **The check also covers whole files.** For every Markdown file, each byte outside front matter and whitespace belongs to exactly one section.
+- **No detail-panel page exists in the bundle.** The new passage component page covers the region.
+
+Open points, answered:
+
+- **The file is read outside the store lock.** The route looks the symbol up under the lock, releases it, then reads and parses.
+- **A second parse finds the indexed sections.** On the four pinned corpora every indexed symbol was found by name and line: none read as not indexed.
+- **400 lines.** 20 symbols across the four corpora are longer and are cut. Whether 400 is right is still to be judged by reading.
+
+Found and left as it is:
+
+- **At 320 px the app shell scrolls sideways.** Its three columns have fixed minimum widths. The Text region wraps and does not scroll sideways inside its column, and holds under the text-spacing overrides. The shell's layout predates this phase.
