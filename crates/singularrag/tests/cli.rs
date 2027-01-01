@@ -765,6 +765,7 @@ fn walk_runs_all_four_kinds_on_the_fixtures_without_a_model() {
     singularrag_core::fixture::write_docs_mini(dir.path());
     singularrag_core::fixture::write_prose(dir.path());
     singularrag_core::fixture::write_schema_mini(dir.path());
+    singularrag_core::fixture::write_records_mini(dir.path());
     // the change walk needs a git checkout: init and commit the fixture
     for args in [
         vec!["init", "-q"],
@@ -806,19 +807,19 @@ fn walk_runs_all_four_kinds_on_the_fixtures_without_a_model() {
         .assert()
         .success();
     let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
-    assert!(stdout.lines().any(|l| l == "walks 2/2 locate"), "{stdout}");
+    assert!(stdout.lines().any(|l| l == "walks 4/4 locate"), "{stdout}");
     assert!(stdout.lines().any(|l| l == "walks 2/2 process"), "{stdout}");
     assert!(
-        stdout.lines().any(|l| l == "walks 3/3 connection"),
+        stdout.lines().any(|l| l == "walks 4/4 connection"),
         "{stdout}"
     );
-    assert!(stdout.lines().any(|l| l == "walks 2/2 change"), "{stdout}");
+    assert!(stdout.lines().any(|l| l == "walks 3/3 change"), "{stdout}");
     // the implemented-by link resolved for real, not by accident
     assert!(
         !stdout.contains("not among the steps' implemented-by links"),
         "{stdout}"
     );
-    assert!(stdout.ends_with("walks 9/9\n"), "{stdout}");
+    assert!(stdout.ends_with("walks 13/13\n"), "{stdout}");
     // the checkout is clean again after the change walk
     let st = std::process::Command::new("git")
         .arg("-C")
@@ -939,12 +940,13 @@ fn the_corpus_walk_files_parse() {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../e", "val"));
     // (file, locate, process, connection, change)
     for (name, kinds) in [
-        ("walks-repo.toml", [3, 3, 3, 3]),
+        // the twelve first walks plus R13 to R16 over the record files (inferred types)
+        ("walks-repo.toml", [5, 3, 4, 4]),
         ("walks-handbook.toml", [4, 4, 4, 0]),
         ("walks-hono.toml", [4, 0, 4, 4]),
     ] {
         let f = load_walks(&dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(f.walk.len(), 12, "{name}");
+        assert_eq!(f.walk.len(), kinds.iter().sum::<usize>(), "{name}");
         let count = |k: WalkKind| f.walk.iter().filter(|w| w.kind == k).count();
         let got = [
             count(WalkKind::Locate),

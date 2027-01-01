@@ -1,6 +1,6 @@
 # singularrag
 
-singularrag is a local, model-optional tool for a person understanding a corpus. It indexes code, text documents and database schemas (Prisma, SQL DDL) from one or several folders into a single SQLite map, extracts people, systems, concepts, processes and their steps with a local Ollama model, and shows the result as a ranked map, a knowledge graph, Journeys and a retrieval panel where every item carries its provenance. The same index is served to coding agents over MCP; that side is frozen. The person is the user.
+singularrag is a local, model-optional tool for a person understanding a corpus. It indexes code, text documents and database schemas (Prisma, SQL DDL) from one or several folders into a single SQLite map, infers types and fields for JSON and JSON Lines files that hold records, extracts people, systems, concepts, processes and their steps with a local Ollama model, and shows the result as a ranked map, a knowledge graph, Journeys and a retrieval panel where every item carries its provenance. The same index is served to coding agents over MCP; that side is frozen. The person is the user.
 
 Status: v0; the person-facing UI, the agent tools and the walks that judge it are in place.
 
@@ -12,7 +12,7 @@ cargo install --path crates/singularrag
 
 The UI is embedded in the binary at compile time, so build it first or the install fails: `cd ui && bun install && bun run build`.
 
-Requires a Rust toolchain (1.85+) and Bun. The binary is self-contained; the index lives in `.singularrag/index.db` inside each repo (add it to `.gitignore`; `map.toml` next to it is meant to be committed).
+Requires a Rust toolchain (1.88+) and Bun. The binary is self-contained; the index lives in `.singularrag/index.db` inside each repo (add it to `.gitignore`; `map.toml` next to it is meant to be committed).
 
 ## Connect an agent
 

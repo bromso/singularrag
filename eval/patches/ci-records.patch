@@ -1,0 +1,11 @@
+diff --git a/fixtures/invoices.json b/fixtures/invoices.json
+--- a/fixtures/invoices.json
++++ b/fixtures/invoices.json
+@@ -3,6 +3,7 @@
+     "id": 1001,
+     "customer": { "name": "Ada Ltd", "vat_number": "SE5560001" },
+     "total": 1250.5,
++    "currency": "SEK",
+     "due_date": "2026-03-01T00:00:00Z",
+     "reminder_sent": null
+   },

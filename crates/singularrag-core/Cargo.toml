@@ -7,6 +7,7 @@ publish = false
 description = "Repo map with retrieval provenance for coding agents (engine)"
 
 [dependencies]
+quickertype-core = { workspace = true }
 chrono = { workspace = true }
 rusqlite = { workspace = true }
 sqlite-vec = { workspace = true }

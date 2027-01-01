@@ -13,8 +13,11 @@ pub fn to_blob(v: &[f32]) -> Vec<u8> {
 }
 
 pub fn from_blob(b: &[u8]) -> Vec<f32> {
-    b.chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+    // Trailing bytes that do not fill a float are ignored.
+    b.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c))
         .collect()
 }
 
@@ -143,6 +146,9 @@ mod tests {
             2
         );
         assert_eq!(from_blob(&to_blob(&[1.5, -2.0])), vec![1.5, -2.0]);
+        let mut ragged = to_blob(&[1.5]);
+        ragged.extend([7, 7]);
+        assert_eq!(from_blob(&ragged), vec![1.5]);
     }
 
     #[test]

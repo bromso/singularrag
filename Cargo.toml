@@ -5,9 +5,10 @@ resolver = "2"
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.88"
 
 [workspace.dependencies]
+quickertype-core = { version = "=0.3.0", default-features = false }
 rusqlite = { version = "0.40", features = ["bundled"] }
 sqlite-vec = "=0.1.6"
 tree-sitter = "0.27"

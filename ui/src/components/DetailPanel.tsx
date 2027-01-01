@@ -75,8 +75,10 @@ export function DetailPanel({ row: focused, map, entities, onFocusEntity, onFocu
       {row.kind === "symbol" && PROSE_KINDS.has(row.symbol.symbol.kind) && (
         <SymbolKnowledge symbolId={row.symbol.symbol.id} entities={entities} onFocusEntity={onFocusEntity} />
       )}
-      {row.kind === "symbol" && row.symbol.symbol.kind === "table" && <TableColumns row={row} onFocusSection={onFocusSection} />}
-      {row.kind === "symbol" && row.symbol.symbol.kind === "column" && <ColumnParent row={row} onFocusSection={onFocusSection} />}
+      {row.kind === "symbol" && row.symbol.symbol.kind === "table" && <Members row={row} member="column" heading="Columns" empty="No columns." onFocusSection={onFocusSection} />}
+      {row.kind === "symbol" && row.symbol.symbol.kind === "column" && <MemberParent row={row} label="Table" onFocusSection={onFocusSection} />}
+      {row.kind === "symbol" && row.symbol.symbol.kind === "type" && <Members row={row} member="field" heading="Fields" empty="No fields." inferred onFocusSection={onFocusSection} />}
+      {row.kind === "symbol" && row.symbol.symbol.kind === "field" && <MemberParent row={row} label="Type" inferred onFocusSection={onFocusSection} />}
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" aria-pressed={isPinned(map, row.path, symbol)} onClick={() => onPin(row.path, symbol)}>
           {isPinned(map, row.path, symbol) ? "Unpin" : symbol ? "Pin symbol" : "Pin file"}
@@ -158,21 +160,39 @@ export function DetailPanel({ row: focused, map, entities, onFocusEntity, onFocu
 
 type SymbolGridRow = Extract<GridRow, { kind: "symbol" }>;
 
-/** A table's columns (the file's `table.column` symbols) with their types; a column whose
- *  line carries a foreign key gets a button to the referenced table (schema spec §4). */
-function TableColumns({ row, onFocusSection }: { row: SymbolGridRow; onFocusSection: FocusSection }) {
-  const table = row.symbol.symbol.name;
-  const columns = row.file.symbols.filter((s) => s.symbol.kind === "column" && s.symbol.name.startsWith(`${table}.`));
+/** Says in words that a shape was inferred from samples, not declared. */
+function Inferred() {
+  return <span data-badge className="rounded border px-1.5 py-0.5 text-xs text-muted-foreground">inferred</span>;
+}
+
+/** The members of a table (its `table.column` symbols) or of an inferred type (its
+ *  `Type.field` symbols) with their types; a member whose line carries a reference gets a
+ *  button to what it references. A nested type's fields belong to that type, not to its
+ *  parent (schema spec §4, inferred-types spec §3). */
+function Members({ row, member, heading, empty, inferred, onFocusSection }: {
+  row: SymbolGridRow; member: "column" | "field"; heading: string; empty: string; inferred?: boolean; onFocusSection: FocusSection;
+}) {
+  const owner = row.symbol.symbol.name;
+  const kind = row.symbol.symbol.kind;
+  const nested = row.file.symbols
+    .filter((s) => s.symbol.kind === kind && s.symbol.name.startsWith(`${owner}.`))
+    .map((s) => `${s.symbol.name}.`);
+  const members = row.file.symbols.filter((s) =>
+    s.symbol.kind === member && s.symbol.name.startsWith(`${owner}.`) && !nested.some((n) => s.symbol.name.startsWith(n)));
+  const id = `${member}s-heading`;
   return (
     <div>
-      <h3 id="columns-heading" className="text-sm font-semibold">Columns</h3>
-      {columns.length === 0 ? <p className="text-sm text-muted-foreground">No columns.</p> : (
-        <ul aria-labelledby="columns-heading" className="list-disc pl-5 text-sm">
-          {columns.map((c) => {
-            const where = `column-${c.symbol.id}-where`;
+      <div className="flex items-center gap-2">
+        <h3 id={id} className="text-sm font-semibold">{heading}</h3>
+        {inferred && <Inferred />}
+      </div>
+      {members.length === 0 ? <p className="text-sm text-muted-foreground">{empty}</p> : (
+        <ul aria-labelledby={id} className="list-disc pl-5 text-sm">
+          {members.map((c) => {
+            const where = `${member}-${c.symbol.id}-where`;
             return (
               <li key={c.symbol.id}>
-                <code>{c.symbol.name.slice(table.length + 1)}</code> <span className="text-muted-foreground">{c.symbol.signature}</span>
+                <code>{c.symbol.name.slice(owner.length + 1)}</code> <span className="text-muted-foreground">{c.symbol.signature}</span>
                 {(c.symbol.refs ?? []).map((t) => (
                   <Button key={t} type="button" variant="outline" size="sm" className="ml-2" aria-describedby={where} onClick={() => onFocusSection(row.path, t)}>
                     References {t}
@@ -188,19 +208,20 @@ function TableColumns({ row, onFocusSection }: { row: SymbolGridRow; onFocusSect
   );
 }
 
-/** A column's table, and the table its foreign key references. */
-function ColumnParent({ row, onFocusSection }: { row: SymbolGridRow; onFocusSection: FocusSection }) {
+/** A member's owner (a column's table, a field's type), and what the member references. */
+function MemberParent({ row, label, inferred, onFocusSection }: { row: SymbolGridRow; label: "Table" | "Type"; inferred?: boolean; onFocusSection: FocusSection }) {
   const name = row.symbol.symbol.name;
   const dot = name.lastIndexOf(".");
   if (dot < 0) return null;
-  const table = name.slice(0, dot);
-  const where = `column-${row.symbol.symbol.id}-table`;
+  const owner = name.slice(0, dot);
+  const where = `member-${row.symbol.symbol.id}-owner`;
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
-      <Button type="button" variant="outline" size="sm" aria-describedby={where} onClick={() => onFocusSection(row.path, table)}>Table {table}</Button>
+      <Button type="button" variant="outline" size="sm" aria-describedby={where} onClick={() => onFocusSection(row.path, owner)}>{label} {owner}</Button>
       {(row.symbol.symbol.refs ?? []).map((t) => (
         <Button key={t} type="button" variant="outline" size="sm" aria-describedby={where} onClick={() => onFocusSection(row.path, t)}>References {t}</Button>
       ))}
+      {inferred && <Inferred />}
       <span id={where} className="sr-only">{row.path} line {row.symbol.symbol.line_start}</span>
     </div>
   );

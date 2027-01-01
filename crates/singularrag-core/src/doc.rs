@@ -188,6 +188,13 @@ pub fn extract(lang: Language, source: &str, stem: &str) -> Result<DocExtract> {
         Language::Html => html(source, stem),
         Language::Css => css(source, stem),
         Language::Json => json(source, stem),
+        Language::JsonLines => {
+            // Records are data: the document names its format and stores no line of it.
+            let mut d = DocExtract::default();
+            d.tags.push(config_document_tag(stem, source, lang));
+            d.tags.extend(crate::infer::tags(source, stem, true));
+            Ok(d)
+        }
         Language::Yaml => yaml(source, stem),
         Language::Toml => toml(source, stem),
         Language::Text => {
@@ -630,6 +637,7 @@ fn json(source: &str, stem: &str) -> Result<DocExtract> {
     if let Some(obj) = tree.root_node().child(0).filter(|n| n.kind() == "object") {
         json_object(obj, source, "", 1, &mut d);
     }
+    d.tags.extend(crate::infer::tags(source, stem, false));
     Ok(d)
 }
 
@@ -1099,5 +1107,94 @@ mod tests {
         let minified = "a".repeat(600);
         assert_eq!(skip_reason("a/b.css", 600, &minified), Some("minified"));
         assert_eq!(skip_reason("a/b.md", 10, "# ok\n"), None);
+    }
+
+    #[test]
+    fn a_record_json_file_gains_inferred_types_beside_its_document() {
+        let d = extract(
+            Language::Json,
+            "[\n  { \"id\": 1 },\n  { \"id\": 2 }\n]\n",
+            "users",
+        )
+        .unwrap();
+        let kinds: Vec<(&str, &str)> = d
+            .tags
+            .iter()
+            .map(|t| (t.kind.as_str(), t.name.as_str()))
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ("document", "users"),
+                ("type", "User"),
+                ("field", "User.id")
+            ]
+        );
+    }
+
+    #[test]
+    fn json_lines_are_a_document_with_inferred_types() {
+        assert_eq!(
+            Language::from_path("logs/a.jsonl"),
+            Some(Language::JsonLines)
+        );
+        assert_eq!(
+            Language::from_path("logs/a.ndjson"),
+            Some(Language::JsonLines)
+        );
+        assert!(Language::JsonLines.is_document());
+        assert_eq!(Language::JsonLines.as_str(), "jsonl");
+        let d = extract(
+            Language::JsonLines,
+            "{\"kind\": \"a\"}\n{\"kind\": \"b\"}\n",
+            "events",
+        )
+        .unwrap();
+        let kinds: Vec<(&str, &str)> = d
+            .tags
+            .iter()
+            .map(|t| (t.kind.as_str(), t.name.as_str()))
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ("document", "events"),
+                ("type", "Event"),
+                ("field", "Event.kind")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_settings_json_file_is_unchanged() {
+        let d = extract(
+            Language::Json,
+            "{\"name\": \"x\", \"scripts\": {\"build\": \"y\"}}",
+            "package",
+        )
+        .unwrap();
+        assert!(d
+            .tags
+            .iter()
+            .all(|t| t.kind == "document" || t.kind == "key"));
+    }
+
+    #[test]
+    fn a_json_lines_document_names_its_format_and_stores_no_value() {
+        let d = extract(
+            Language::JsonLines,
+            "{\"email\": \"ada@example.com\", \"plan\": \"pro\"}\n{\"email\": \"bo@example.com\", \"plan\": \"free\"}\n",
+            "signups",
+        )
+        .unwrap();
+        let doc = d.tags.iter().find(|t| t.kind == "document").unwrap();
+        assert_eq!(doc.signature, "jsonl");
+        for t in &d.tags {
+            assert!(
+                !t.signature.contains("ada@example.com") && !t.name.contains("ada@example.com"),
+                "a sample value reached the index: {t:?}"
+            );
+        }
+        assert!(d.bodies.is_empty(), "no full text of the records is stored");
     }
 }

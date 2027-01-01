@@ -58,6 +58,57 @@ pub fn vocab_hash(v: &Vocab) -> String {
     h.finalize().to_hex()[..12].to_string()
 }
 
+/// A record file's path → its top-level inferred type names (inferred-types spec §3):
+/// what a code file is linked to when a string in it names that path.
+pub type PathVocab = std::collections::BTreeMap<String, Vec<String>>;
+
+pub fn load_paths(conn: &Connection) -> Result<PathVocab> {
+    let mut stmt = conn.prepare(
+        "SELECT f.path, s.name FROM symbols s JOIN files f ON f.id = s.file_id
+         WHERE s.kind = 'type' AND instr(s.name, '.') = 0 ORDER BY f.path, s.name",
+    )?;
+    let mut v = PathVocab::new();
+    for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        let (path, name) = row?;
+        v.entry(path).or_default().push(name);
+    }
+    Ok(v)
+}
+
+/// The stamp of a code file: the table vocabulary's digest, and, only when the corpus has
+/// record files, their paths, type names and the inference rule. Without record files it
+/// is exactly `vocab_hash`, so an index that has none re-reads nothing.
+pub fn code_stamp(v: &Vocab, paths: &PathVocab) -> String {
+    let base = vocab_hash(v);
+    if paths.is_empty() {
+        return base;
+    }
+    let mut h = blake3::Hasher::new();
+    h.update(base.as_bytes());
+    h.update(format!("\npaths:{}\n", crate::infer::INFER_RULE).as_bytes());
+    for (p, ts) in paths {
+        h.update(p.as_bytes());
+        for t in ts {
+            h.update(b"\t");
+            h.update(t.as_bytes());
+        }
+        h.update(b"\n");
+    }
+    h.finalize().to_hex()[..12].to_string()
+}
+
+/// The stamp of a JSON or JSON Lines file: the inference rule it was read under.
+pub fn record_stamp() -> String {
+    format!("infer:{}", crate::infer::INFER_RULE)
+}
+
+fn is_record_path(p: &str) -> bool {
+    matches!(
+        Language::from_path(p),
+        Some(Language::Json | Language::JsonLines)
+    )
+}
+
 fn is_schema_path(p: &str) -> bool {
     Language::from_path(p).is_some_and(|l| l.is_schema())
 }
@@ -94,6 +145,8 @@ struct Known {
     /// The `vocab_hash` of the table-name vocabulary this file was last indexed under
     /// (spec §3); `None` for a skipped file or one indexed before this column existed.
     vocab: Option<String>,
+    /// True when the file was skipped as `unsupported-language`: a later build may read it.
+    unsupported: bool,
 }
 
 /// What `index_file` did with one changed file.
@@ -113,10 +166,9 @@ impl<'a> Indexer<'a> {
     }
 
     fn known_files(&self) -> Result<HashMap<String, Known>> {
-        let mut stmt = self
-            .store
-            .conn()
-            .prepare("SELECT id, path, mtime_ms, size, content_hash, vocab FROM files")?;
+        let mut stmt = self.store.conn().prepare(
+            "SELECT id, path, mtime_ms, size, content_hash, vocab, skipped_reason FROM files",
+        )?;
         let rows = stmt.query_map([], |r| {
             Ok((
                 r.get::<_, String>(1)?,
@@ -126,6 +178,8 @@ impl<'a> Indexer<'a> {
                     size: r.get::<_, i64>(3)? as u64,
                     content_hash: r.get(4)?,
                     vocab: r.get(5)?,
+                    unsupported: r.get::<_, Option<String>>(6)?.as_deref()
+                        == Some("unsupported-language"),
                 },
             ))
         })?;
@@ -185,12 +239,26 @@ impl<'a> Indexer<'a> {
         // never loses track of which files still need the new vocabulary: whatever got
         // stamped stays stamped, and whatever didn't is still behind next time, with no
         // window where every code file looks forced just because no run has finished yet.
-        let (schema, rest): (Vec<&WalkEntry>, Vec<&WalkEntry>) =
-            w.entries.iter().partition(|e| is_schema_path(&e.rel_path));
+        // JSON files go in this first pass too (inferred-types spec §3): the record paths
+        // the code pass links to come from them.
+        let (schema, rest): (Vec<&WalkEntry>, Vec<&WalkEntry>) = w
+            .entries
+            .iter()
+            .partition(|e| is_schema_path(&e.rel_path) || is_record_path(&e.rel_path));
         let empty = Vocab::new();
+        let no_paths = PathVocab::new();
         let empty_hash = vocab_hash(&empty);
         for e in schema {
-            self.process(e, &known, &empty, &empty_hash, deadline, now, &mut stats)?;
+            self.process(
+                e,
+                &known,
+                &empty,
+                &no_paths,
+                &empty_hash,
+                deadline,
+                now,
+                &mut stats,
+            )?;
             on_file();
         }
 
@@ -215,9 +283,10 @@ impl<'a> Indexer<'a> {
         tx.commit()?;
 
         let vocab = load_vocab(self.store.conn())?;
-        let hash = vocab_hash(&vocab);
+        let paths = load_paths(self.store.conn())?;
+        let hash = code_stamp(&vocab, &paths);
         for e in rest {
-            self.process(e, &known, &vocab, &hash, deadline, now, &mut stats)?;
+            self.process(e, &known, &vocab, &paths, &hash, deadline, now, &mut stats)?;
             on_file();
         }
 
@@ -233,6 +302,7 @@ impl<'a> Indexer<'a> {
         e: &WalkEntry,
         known: &HashMap<String, Known>,
         vocab: &Vocab,
+        paths: &PathVocab,
         hash: &str,
         deadline: Option<Instant>,
         now: i64,
@@ -247,9 +317,19 @@ impl<'a> Indexer<'a> {
         // later becomes indexable changes content, so the ordinary mtime/size check catches
         // it. Documents and schema files are only ever reindexed by that same check (a schema
         // file's vocabulary stamp is irrelevant and never compared).
-        let force = is_code_path(&e.rel_path)
-            && prior.is_some_and(|p| p.content_hash.is_some() && p.vocab.as_deref() != Some(hash));
-        if !force && !Self::changed(known, e) {
+        // A JSON file's stamp is the inference rule, not the vocabulary: a new rule re-reads
+        // JSON files once, and only those.
+        let record = is_record_path(&e.rel_path);
+        let own = record_stamp();
+        let stamp: &str = if record { &own } else { hash };
+        let force = (record || is_code_path(&e.rel_path))
+            && prior.is_some_and(|p| p.content_hash.is_some() && p.vocab.as_deref() != Some(stamp));
+        // A file an older build skipped for want of a parser is read once this build has
+        // one, though it did not change. It then has a language or another skip reason,
+        // so this never fires twice for one file.
+        let readable_now =
+            prior.is_some_and(|p| p.unsupported) && Language::from_path(&e.rel_path).is_some();
+        if !force && !readable_now && !Self::changed(known, e) {
             stats.unchanged += 1;
             return Ok(());
         }
@@ -260,7 +340,7 @@ impl<'a> Indexer<'a> {
         // One unreadable or unparseable file must never abort the refresh: it becomes
         // a skip row like any other skipped file, and the walk carries on. Only store
         // errors (which mean the index itself is unusable) propagate.
-        match self.index_file(e, prior, now, vocab, hash, force) {
+        match self.index_file(e, prior, now, vocab, paths, stamp, force) {
             Ok(Outcome::Indexed) => stats.indexed += 1,
             Ok(Outcome::Unchanged) => stats.unchanged += 1,
             Ok(Outcome::Skipped) => stats.skipped += 1,
@@ -306,12 +386,14 @@ impl<'a> Indexer<'a> {
     /// stored (only mtime/size moved) so nothing besides those two columns was touched;
     /// `Outcome::Skipped` means the file was written to `files` with a `skipped_reason` and
     /// has no symbols; `Outcome::Indexed` means symbols/refs/FTS rows were (re)written.
+    #[allow(clippy::too_many_arguments)]
     fn index_file(
         &self,
         e: &WalkEntry,
         prior: Option<&Known>,
         now: i64,
         vocab: &Vocab,
+        paths: &PathVocab,
         vocab_tag: &str,
         force: bool,
     ) -> Result<Outcome> {
@@ -373,11 +455,19 @@ impl<'a> Indexer<'a> {
             let s = crate::schema::extract(lang, source)?;
             (s.tags, Vec::new(), Vec::new(), s.aliases)
         } else {
-            let mentions = if vocab.is_empty() {
+            let mut mentions = if vocab.is_empty() {
                 Vec::new()
             } else {
                 crate::schema::table_mentions(lang, source, vocab)?
             };
+            if !paths.is_empty() {
+                mentions.extend(crate::infer::path_mentions(
+                    lang,
+                    source,
+                    &e.rel_path,
+                    paths,
+                )?);
+            }
             (
                 extract_tags(lang, source)?,
                 Vec::new(),
@@ -1480,5 +1570,143 @@ mod tests {
         );
         let composed = store.get_meta("git_head").unwrap().unwrap();
         assert_eq!(composed, format!("app:{} notes:none", &head[..7]));
+    }
+
+    fn write_records(dir: &Path) {
+        let w = |rel: &str, text: &str| {
+            let p = dir.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        w("fixtures/invoices.json", "[\n  { \"id\": 1, \"customer\": { \"name\": \"Ada\" } },\n  { \"id\": 2, \"customer\": { \"name\": \"Bo\" } }\n]\n");
+        w(
+            "config/settings.json",
+            "{\n  \"name\": \"x\",\n  \"retries\": 3\n}\n",
+        );
+        w("src/load.ts", "export function loadInvoices(read: (p: string) => string) {\n  return read(\"fixtures/invoices.json\");\n}\n");
+        w(
+            "src/other.ts",
+            "export function other() {\n  return 1;\n}\n",
+        );
+    }
+
+    #[test]
+    fn record_files_gain_types_and_code_that_names_them_is_linked() {
+        let dir = tempfile::tempdir().unwrap();
+        write_records(dir.path());
+        let store = index_dir(dir.path());
+        refresh(&store, dir.path());
+        assert_eq!(
+            symbols_of(&store, "fixtures/invoices.json", "type"),
+            vec!["Invoice", "Invoice.Customer"]
+        );
+        assert!(symbols_of(&store, "fixtures/invoices.json", "field")
+            .contains(&"Invoice.customer".to_string()));
+        assert!(symbols_of(&store, "config/settings.json", "type").is_empty());
+        assert_eq!(
+            symbols_of(&store, "config/settings.json", "key"),
+            vec!["name", "retries"]
+        );
+        assert_eq!(refs_named(&store, "Invoice"), vec!["src/load.ts"]);
+        assert_eq!(
+            refs_named(&store, "Invoice.Customer"),
+            vec!["fixtures/invoices.json"]
+        );
+    }
+
+    #[test]
+    fn a_new_record_file_reindexes_code_once_and_then_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        write_records(dir.path());
+        std::fs::remove_file(dir.path().join("fixtures/invoices.json")).unwrap();
+        let store = index_dir(dir.path());
+        refresh(&store, dir.path());
+        assert!(refs_named(&store, "Invoice").is_empty());
+        write_records(dir.path());
+        let stats = refresh(&store, dir.path());
+        assert_eq!(refs_named(&store, "Invoice"), vec!["src/load.ts"]);
+        assert_eq!(stats.indexed, 3, "the record file and both code files");
+        let again = refresh(&store, dir.path());
+        assert_eq!(again.indexed, 0);
+    }
+
+    #[test]
+    fn json_files_are_stamped_with_the_inference_rule_and_reread_when_it_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        write_records(dir.path());
+        let store = index_dir(dir.path());
+        refresh(&store, dir.path());
+        let stamp: String = store
+            .conn()
+            .query_row(
+                "SELECT vocab FROM files WHERE path = 'config/settings.json'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stamp, record_stamp());
+        // an index from before this rule: JSON files carry some other stamp
+        store
+            .conn()
+            .execute(
+                "UPDATE files SET vocab = 'old' WHERE path LIKE '%.json'",
+                [],
+            )
+            .unwrap();
+        let stats = refresh(&store, dir.path());
+        assert_eq!(stats.indexed, 2, "both JSON files, and no code file");
+        assert_eq!(refresh(&store, dir.path()).indexed, 0);
+    }
+
+    #[test]
+    fn the_code_stamp_does_not_move_without_record_files() {
+        let v = Vocab::new();
+        assert_eq!(code_stamp(&v, &PathVocab::new()), vocab_hash(&v));
+        let mut p = PathVocab::new();
+        p.insert("a/b.json".into(), vec!["B".into()]);
+        assert_ne!(code_stamp(&v, &p), vocab_hash(&v));
+    }
+
+    #[test]
+    fn a_file_an_older_build_could_not_read_is_indexed_once_this_build_can() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("logs")).unwrap();
+        std::fs::write(
+            dir.path().join("logs/events.jsonl"),
+            "{\"kind\": \"a\"}\n{\"kind\": \"b\"}\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("notes.xyz"), "no parser for this\n").unwrap();
+        let store = index_dir(dir.path());
+        refresh(&store, dir.path());
+        // What a build without JSON Lines left behind: a skip row, file unchanged since.
+        store
+            .conn()
+            .execute_batch(
+                "DELETE FROM symbols_fts WHERE rowid IN (SELECT s.id FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.path = 'logs/events.jsonl');
+                 DELETE FROM sections_fts WHERE rowid IN (SELECT s.id FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.path = 'logs/events.jsonl');
+                 DELETE FROM refs WHERE file_id IN (SELECT id FROM files WHERE path = 'logs/events.jsonl');
+                 DELETE FROM symbols WHERE file_id IN (SELECT id FROM files WHERE path = 'logs/events.jsonl');
+                 UPDATE files SET lang = NULL, content_hash = NULL, vocab = NULL,
+                     skipped_reason = 'unsupported-language' WHERE path = 'logs/events.jsonl';",
+            )
+            .unwrap();
+        let stats = refresh(&store, dir.path());
+        assert_eq!(stats.indexed, 1, "{stats:?}");
+        let kinds: Vec<String> = store
+            .conn()
+            .prepare(
+                "SELECT s.kind FROM symbols s JOIN files f ON f.id = s.file_id
+                 WHERE f.path = 'logs/events.jsonl' ORDER BY s.id",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert!(kinds.contains(&"type".to_string()), "{kinds:?}");
+        // and nothing is read again after that: the still-unsupported file stays skipped
+        let again = refresh(&store, dir.path());
+        assert_eq!((again.indexed, again.skipped), (0, 0), "{again:?}");
     }
 }
