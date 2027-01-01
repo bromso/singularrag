@@ -10,8 +10,9 @@ use quicktype_core::{
     JsonSourceData, Options,
 };
 use serde_json::Value;
+use tree_sitter::{Node, Parser};
 
-use crate::lang::SIGNATURE_MAX;
+use crate::lang::{Tag, SIGNATURE_MAX};
 
 /// Bumped whenever this module changes what it emits, or the quickertype version changes.
 /// It is a JSON file's stamp (`index::record_stamp`) and part of a code file's, so an
@@ -47,7 +48,9 @@ fn array_of_objects(v: &Value) -> bool {
 /// The record rule (spec §1): an array of objects, or an object with at least one value
 /// that is such an array. A lone object is not records.
 pub fn is_record_value(v: &Value) -> bool {
-    array_of_objects(v) || v.as_object().is_some_and(|o| o.values().any(array_of_objects))
+    array_of_objects(v)
+        || v.as_object()
+            .is_some_and(|o| o.values().any(array_of_objects))
 }
 
 /// The file as one JSON value. JSON Lines become the array of their lines, and only when
@@ -103,6 +106,33 @@ pub fn infer(stem: &str, json: &str) -> Vec<Type> {
         .unwrap_or_default()
 }
 
+/// The types of a record file's value. An array is inferred under the file's name. An
+/// object holding arrays is inferred one array at a time, each under its key: given the
+/// whole object, quickertype merges two arrays whose records have the same shape into one
+/// definition, and one of them would lose its type.
+pub fn infer_value(stem: &str, doc: &Value) -> Vec<Type> {
+    match doc {
+        Value::Array(_) => infer(stem, &doc.to_string()),
+        Value::Object(o) => {
+            let mut keys: Vec<&String> = o.keys().collect();
+            keys.sort();
+            let mut out = Vec::new();
+            for k in keys {
+                if !array_of_objects(&o[k]) {
+                    continue;
+                }
+                for mut t in infer(k, &o[k].to_string()) {
+                    t.path.insert(0, k.clone());
+                    out.push(t);
+                }
+            }
+            out.truncate(MAX_TYPES);
+            out
+        }
+        _ => Vec::new(),
+    }
+}
+
 fn def_name(r: &str) -> Option<&str> {
     r.strip_prefix("#/definitions/")
 }
@@ -153,7 +183,10 @@ impl<'a> Builder<'a> {
             None => def.to_string(),
             Some(p) => {
                 let top = p.split('.').next().unwrap_or(p);
-                let short = def.strip_prefix(top).filter(|s| !s.is_empty()).unwrap_or(def);
+                let short = def
+                    .strip_prefix(top)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(def);
                 format!("{p}.{short}")
             }
         };
@@ -261,9 +294,8 @@ impl<'a> Builder<'a> {
     }
 }
 
-/// The types in one of quickertype's JSON Schemas (spec §2). A root that is an array of
-/// one definition gives that definition and what it nests; a root object gives one type
-/// per property that is such an array. Anything else gives nothing.
+/// The types in one of quickertype's JSON Schemas (spec §2): a root that is an array of
+/// one definition gives that definition and what it nests. Anything else gives nothing.
 pub fn types_of(schema: &Value) -> Vec<Type> {
     let Some(defs) = schema.get("definitions").and_then(Value::as_object) else {
         return Vec::new();
@@ -275,28 +307,181 @@ pub fn types_of(schema: &Value) -> Vec<Type> {
     };
     if let Some(d) = item_ref(schema) {
         b.visit(d, None, Vec::new());
-    } else if let Some(props) = schema
-        .get("$ref")
-        .and_then(Value::as_str)
-        .and_then(def_name)
-        .and_then(|r| defs.get(r))
-        .and_then(|d| d.get("properties"))
-        .and_then(Value::as_object)
-    {
-        let mut keys: Vec<&String> = props.keys().collect();
-        keys.sort();
-        for k in keys {
-            if let Some(d) = item_ref(&props[k]) {
-                b.visit(d, None, vec![k.clone()]);
+    }
+    b.out
+}
+
+const SEP: char = '\u{1f}';
+const MAX_DEPTH: usize = 64;
+
+/// Where things are in the file, by key path (arrays not counted): the span of the first
+/// object at each path, and the line of the first pair with each key path.
+#[derive(Default)]
+struct Lines {
+    objects: HashMap<String, (u32, u32)>,
+    keys: HashMap<String, u32>,
+}
+
+fn join(path: &[String]) -> String {
+    path.join(&SEP.to_string())
+}
+
+fn line_at(source: &str, byte: usize) -> u32 {
+    source.as_bytes()[..byte.min(source.len())]
+        .iter()
+        .filter(|&&b| b == b'\n')
+        .count() as u32
+        + 1
+}
+
+fn walk_tree(n: Node, source: &str, path: &mut Vec<String>, depth: usize, out: &mut Lines) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    match n.kind() {
+        "object" => {
+            let span = (
+                line_at(source, n.start_byte()),
+                line_at(source, n.end_byte().saturating_sub(1)),
+            );
+            out.objects.entry(join(path)).or_insert(span);
+            let mut c = n.walk();
+            for pair in n.children(&mut c) {
+                if pair.kind() != "pair" {
+                    continue;
+                }
+                let (Some(k), Some(v)) = (
+                    pair.child_by_field_name("key"),
+                    pair.child_by_field_name("value"),
+                ) else {
+                    continue;
+                };
+                let key = source[k.byte_range()].trim().trim_matches('"').to_string();
+                path.push(key);
+                out.keys
+                    .entry(join(path))
+                    .or_insert(line_at(source, pair.start_byte()));
+                walk_tree(v, source, path, depth + 1, out);
+                path.pop();
+            }
+        }
+        _ => {
+            let mut c = n.walk();
+            for child in n.children(&mut c) {
+                walk_tree(child, source, path, depth + 1, out);
             }
         }
     }
-    b.out
+}
+
+fn walk_value(v: &Value, line: u32, path: &mut Vec<String>, depth: usize, out: &mut Lines) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    match v {
+        Value::Object(o) => {
+            out.objects.entry(join(path)).or_insert((line, line));
+            for (k, v) in o {
+                path.push(k.clone());
+                out.keys.entry(join(path)).or_insert(line);
+                walk_value(v, line, path, depth + 1, out);
+                path.pop();
+            }
+        }
+        Value::Array(a) => {
+            for v in a {
+                walk_value(v, line, path, depth + 1, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn lines_of(source: &str, jsonl: bool) -> Lines {
+    let mut out = Lines::default();
+    let mut path = Vec::new();
+    if jsonl {
+        for (i, line) in source.lines().enumerate() {
+            if let Ok(v) = serde_json::from_str::<Value>(line) {
+                walk_value(&v, i as u32 + 1, &mut path, 0, &mut out);
+            }
+        }
+        return out;
+    }
+    let mut p = Parser::new();
+    if p.set_language(&tree_sitter_json::LANGUAGE.into()).is_err() {
+        return out;
+    }
+    if let Some(tree) = p.parse(source, None) {
+        walk_tree(tree.root_node(), source, &mut path, 0, &mut out);
+    }
+    out
+}
+
+/// The `type` and `field` tags of one JSON or JSON Lines file (spec §2), with a reference
+/// tag on the line of each field that holds a nested type. Empty when the file is not a
+/// record file, or inference fails.
+pub fn tags(source: &str, stem: &str, jsonl: bool) -> Vec<Tag> {
+    let Some(doc) = document(source, jsonl) else {
+        return Vec::new();
+    };
+    if !is_record_value(&doc) {
+        return Vec::new();
+    }
+    let types = infer_value(stem, &doc);
+    if types.is_empty() {
+        return Vec::new();
+    }
+    let lines = lines_of(source, jsonl);
+    let mut out = Vec::new();
+    for t in &types {
+        let (start, end) = lines.objects.get(&join(&t.path)).copied().unwrap_or((1, 1));
+        out.push(Tag {
+            name: t.name.clone(),
+            kind: "type".into(),
+            is_definition: true,
+            line_start: start,
+            line_end: end.max(start),
+            signature: "inferred".into(),
+        });
+        let mut fields: Vec<(u32, &Field)> = t
+            .fields
+            .iter()
+            .map(|f| {
+                let mut p = t.path.clone();
+                p.push(f.name.clone());
+                (lines.keys.get(&join(&p)).copied().unwrap_or(start), f)
+            })
+            .collect();
+        fields.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
+        for (line, f) in fields {
+            out.push(Tag {
+                name: format!("{}.{}", t.name, f.name),
+                kind: "field".into(),
+                is_definition: true,
+                line_start: line,
+                line_end: line,
+                signature: f.signature.clone(),
+            });
+            if let Some(r) = &f.refers {
+                out.push(Tag {
+                    name: r.clone(),
+                    kind: "reference".into(),
+                    is_definition: false,
+                    line_start: line,
+                    line_end: line,
+                    signature: String::new(),
+                });
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::Tag;
     use serde_json::json;
 
     fn field<'a>(t: &'a Type, name: &str) -> &'a Field {
@@ -316,7 +501,9 @@ mod tests {
     fn the_record_rule_accepts_three_shapes_and_nothing_else() {
         assert!(is_record_value(&json!([{"a": 1}, {"a": 2}])));
         assert!(is_record_value(&json!({"users": [{"a": 1}], "total": 1})));
-        assert!(!is_record_value(&json!({"name": "pkg", "scripts": {"build": "x"}})));
+        assert!(!is_record_value(
+            &json!({"name": "pkg", "scripts": {"build": "x"}})
+        ));
         assert!(!is_record_value(&json!([])));
         assert!(!is_record_value(&json!([1, 2, {"a": 1}])));
         assert!(!is_record_value(&json!({"tags": ["a", "b"]})));
@@ -364,7 +551,10 @@ mod tests {
         assert_eq!(names, vec!["Invoice", "Invoice.Customer", "Invoice.Line"]);
         let inv = named(&ts, "Invoice");
         assert_eq!(field(inv, "customer").signature, "Invoice.Customer");
-        assert_eq!(field(inv, "customer").refers.as_deref(), Some("Invoice.Customer"));
+        assert_eq!(
+            field(inv, "customer").refers.as_deref(),
+            Some("Invoice.Customer")
+        );
         assert_eq!(field(inv, "lines").signature, "Invoice.Line[]");
         assert_eq!(field(inv, "lines").refers.as_deref(), Some("Invoice.Line"));
         assert_eq!(named(&ts, "Invoice.Customer").path, vec!["customer"]);
@@ -373,14 +563,25 @@ mod tests {
 
     #[test]
     fn an_object_holding_arrays_gives_one_type_per_array() {
-        let ts = infer(
+        let ts = infer_value(
             "seed",
-            r#"{"plans": [{"code": "a", "price": 1}], "coupons": [{"code": "b"}], "version": 3}"#,
+            &json!({"plans": [{"code": "a", "price": 1}], "coupons": [{"code": "b"}], "version": 3}),
         );
         let names: Vec<&str> = ts.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, vec!["Coupon", "Plan"]);
         assert_eq!(named(&ts, "Plan").path, vec!["plans"]);
         assert_eq!(named(&ts, "Coupon").path, vec!["coupons"]);
+    }
+
+    #[test]
+    fn two_arrays_with_the_same_shape_keep_one_type_each() {
+        let ts = infer_value(
+            "seed",
+            &json!({"plans": [{"code": "a", "owner": {"id": 1}}], "coupons": [{"code": "b", "owner": {"id": 2}}]}),
+        );
+        let names: Vec<&str> = ts.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, vec!["Coupon", "Coupon.Owner", "Plan", "Plan.Owner"]);
+        assert_eq!(named(&ts, "Plan.Owner").path, vec!["plans", "owner"]);
     }
 
     #[test]
@@ -433,5 +634,116 @@ mod tests {
             "definitions": {"Row": {"type": "object", "properties": props, "title": "Row"}}
         });
         assert_eq!(types_of(&schema)[0].fields.len(), MAX_FIELDS);
+    }
+
+    const INVOICES: &str = r#"[
+  {
+    "id": 1,
+    "customer": { "name": "Ada" },
+    "total": 9.5
+  },
+  {
+    "id": 2,
+    "customer": { "name": "Bo" },
+    "total": 3,
+    "note": "late"
+  }
+]
+"#;
+
+    fn tag<'a>(ts: &'a [Tag], name: &str) -> &'a Tag {
+        ts.iter()
+            .find(|t| t.is_definition && t.name == name)
+            .unwrap_or_else(|| panic!("no tag {name}"))
+    }
+
+    #[test]
+    fn tags_sit_on_the_lines_of_the_json() {
+        let ts = tags(INVOICES, "invoices", false);
+        let t = tag(&ts, "Invoice");
+        assert_eq!((t.kind.as_str(), t.line_start, t.line_end), ("type", 2, 6));
+        assert_eq!(t.signature, "inferred");
+        let f = tag(&ts, "Invoice.id");
+        assert_eq!(
+            (f.kind.as_str(), f.line_start, f.signature.as_str()),
+            ("field", 3, "integer")
+        );
+        assert_eq!(tag(&ts, "Invoice.customer").line_start, 4);
+        assert_eq!(tag(&ts, "Invoice.note").line_start, 11);
+        assert_eq!(tag(&ts, "Invoice.note").signature, "string?");
+        let nested = tag(&ts, "Invoice.Customer");
+        assert_eq!((nested.kind.as_str(), nested.line_start), ("type", 4));
+        assert_eq!(tag(&ts, "Invoice.Customer.name").line_start, 4);
+    }
+
+    #[test]
+    fn a_field_holding_a_type_carries_a_reference_on_its_line() {
+        let ts = tags(INVOICES, "invoices", false);
+        let r: Vec<(&str, u32)> = ts
+            .iter()
+            .filter(|t| !t.is_definition)
+            .map(|t| (t.name.as_str(), t.line_start))
+            .collect();
+        assert_eq!(r, vec![("Invoice.Customer", 4)]);
+    }
+
+    #[test]
+    fn fields_come_in_line_order() {
+        let ts = tags(INVOICES, "invoices", false);
+        let f: Vec<&str> = ts
+            .iter()
+            .filter(|t| t.kind == "field" && t.name.matches('.').count() == 1)
+            .map(|t| t.name.as_str())
+            .collect();
+        assert_eq!(
+            f,
+            vec![
+                "Invoice.id",
+                "Invoice.customer",
+                "Invoice.total",
+                "Invoice.note"
+            ]
+        );
+    }
+
+    #[test]
+    fn json_lines_put_each_field_on_the_first_line_that_has_it() {
+        let src = "{\"kind\": \"sent\", \"at\": \"2026-01-02T03:04:05Z\"}\n\n{\"kind\": \"failed\", \"at\": \"2026-01-03T03:04:05Z\", \"error\": \"x\"}\n";
+        let ts = tags(src, "deliveries", true);
+        let t = tag(&ts, "Delivery");
+        assert_eq!((t.line_start, t.line_end), (1, 1));
+        assert_eq!(tag(&ts, "Delivery.kind").line_start, 1);
+        assert_eq!(tag(&ts, "Delivery.error").line_start, 3);
+    }
+
+    #[test]
+    fn an_object_holding_arrays_places_each_type_in_its_array() {
+        let src = "{\n  \"version\": 3,\n  \"plans\": [\n    { \"code\": \"a\" }\n  ],\n  \"coupons\": [\n    { \"code\": \"b\" }\n  ]\n}\n";
+        let ts = tags(src, "seed", false);
+        assert_eq!(tag(&ts, "Plan").line_start, 4);
+        assert_eq!(tag(&ts, "Coupon").line_start, 7);
+        assert_eq!(tag(&ts, "Coupon.code").line_start, 7);
+    }
+
+    #[test]
+    fn files_that_are_not_records_give_no_tags() {
+        assert!(tags(
+            "{\"name\": \"pkg\", \"scripts\": {\"build\": \"x\"}}",
+            "package",
+            false
+        )
+        .is_empty());
+        assert!(tags("{\"hello\": \"Hej\", \"bye\": \"Hej då\"}", "sv", false).is_empty());
+        assert!(tags("[1, 2, {\"a\": 1}]", "list", false).is_empty());
+        assert!(tags("[{\"a\": 1},", "bad", false).is_empty());
+        assert!(tags("{\"a\": 1}\n[2]\n", "mixed", true).is_empty());
+    }
+
+    #[test]
+    fn a_key_that_needs_escaping_falls_back_to_the_type_line() {
+        let ts = tags("[\n  { \"a\\\"b\": 1 }\n]\n", "rows", false);
+        assert_eq!(tag(&ts, "Row").line_start, 2);
+        let f = ts.iter().find(|t| t.kind == "field").unwrap();
+        assert_eq!(f.line_start, 2);
     }
 }

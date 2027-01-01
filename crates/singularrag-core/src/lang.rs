@@ -20,6 +20,7 @@ pub enum Language {
     Html,
     Css,
     Json,
+    JsonLines,
     Yaml,
     Toml,
     Text,
@@ -39,6 +40,7 @@ impl Language {
             "html" | "htm" => Some(Language::Html),
             "css" => Some(Language::Css),
             "json" => Some(Language::Json),
+            "jsonl" | "ndjson" => Some(Language::JsonLines),
             "yaml" | "yml" => Some(Language::Yaml),
             "toml" => Some(Language::Toml),
             "txt" => Some(Language::Text),
@@ -58,6 +60,7 @@ impl Language {
             Language::Html => "html",
             Language::Css => "css",
             Language::Json => "json",
+            Language::JsonLines => "jsonl",
             Language::Yaml => "yaml",
             Language::Toml => "toml",
             Language::Text => "text",
@@ -73,6 +76,7 @@ impl Language {
                 | Language::Html
                 | Language::Css
                 | Language::Json
+                | Language::JsonLines
                 | Language::Yaml
                 | Language::Toml
                 | Language::Text
