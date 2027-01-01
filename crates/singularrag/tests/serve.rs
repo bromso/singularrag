@@ -701,3 +701,104 @@ async fn a_nested_type_named_with_a_hyphen_keeps_its_reference_in_the_tree() {
     );
     assert_eq!(field["refs"], serde_json::json!([nested]));
 }
+
+const PASSAGE_GUIDE: &str = "# Onboarding\n\nIntro text.\n\n## Accounts\n\nCreate the account.\n";
+
+fn passage_repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    write_ts_mini(dir.path());
+    std::fs::create_dir_all(dir.path().join("docs")).unwrap();
+    std::fs::write(dir.path().join("docs/guide.md"), PASSAGE_GUIDE).unwrap();
+    std::fs::write(dir.path().join("settings.json"), "{\n  \"retries\": 3\n}\n").unwrap();
+    dir
+}
+
+#[tokio::test]
+async fn a_passage_is_served_as_text_parts_and_gaps_behind_the_token() {
+    let dir = passage_repo();
+    let s = spawn(dir.path());
+    let r = client()
+        .get(format!(
+            "{}/api/passage?path=docs/guide.md&name=Onboarding&line=1",
+            s.url
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    let p: serde_json::Value = get(&s, "/passage?path=docs/guide.md&name=Onboarding&line=1")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        p,
+        serde_json::json!({
+            "path": "docs/guide.md",
+            "name": "Onboarding",
+            "kind": "section",
+            "parts": [
+                { "type": "text", "line_start": 1, "line_end": 3, "text": "# Onboarding\n\nIntro text." },
+                { "type": "gap", "name": "Accounts", "line": 5 },
+            ],
+            "tokens": p["tokens"],
+            "truncated": false,
+            "total_lines": 3,
+        })
+    );
+    assert!(p["tokens"].as_u64().unwrap() > 0);
+}
+
+#[tokio::test]
+async fn a_passage_that_is_not_available_says_why_and_carries_no_text() {
+    let dir = passage_repo();
+    let s = spawn(dir.path());
+    for (query, why) in [
+        ("path=settings.json&name=retries&line=2", "withheld"),
+        ("path=docs/guide.md&name=Nope&line=1", "not_indexed"),
+        ("path=docs/missing.md&name=Onboarding&line=1", "not_indexed"),
+        ("path=../outside.md&name=Onboarding&line=1", "not_indexed"),
+    ] {
+        let r = get(&s, &format!("/passage?{query}")).await;
+        assert_eq!(r.status(), 200, "{query}");
+        assert_eq!(r.headers().get("cache-control").unwrap(), "no-store");
+        let p: serde_json::Value = r.json().await.unwrap();
+        assert_eq!(p, serde_json::json!({ "unavailable": why }), "{query}");
+    }
+    for query in [
+        "path=docs/guide.md&name=Onboarding",
+        "path=docs/guide.md&line=1",
+        "name=Onboarding&line=1",
+        "path=docs/guide.md&name=Onboarding&line=abc",
+    ] {
+        assert_eq!(
+            get(&s, &format!("/passage?{query}")).await.status(),
+            400,
+            "{query}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_passage_never_shows_the_old_text_of_a_file_that_changed() {
+    let dir = passage_repo();
+    let s = spawn(dir.path());
+    std::fs::write(
+        dir.path().join("docs/guide.md"),
+        PASSAGE_GUIDE.replace("Intro text.", "Rewritten intro."),
+    )
+    .unwrap();
+    // The watcher may or may not have refreshed yet: either the file reads as changed,
+    // or the new text is served. The indexed text that is no longer on disk never is.
+    let p: serde_json::Value = get(&s, "/passage?path=docs/guide.md&name=Onboarding&line=1")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let body = p.to_string();
+    assert!(!body.contains("Intro text."), "{body}");
+    assert!(
+        p["unavailable"] == "changed" || body.contains("Rewritten intro."),
+        "{body}"
+    );
+}

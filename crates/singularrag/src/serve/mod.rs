@@ -40,6 +40,7 @@ pub fn router(state: AppState) -> Router {
         .route("/map", get(routes::get_map).put(routes::put_map))
         .route("/graph", get(routes::graph))
         .route("/blast", get(routes::blast))
+        .route("/passage", get(routes::passage))
         .route("/query", post(routes::query))
         .route("/events", get(events::sse))
         // Before the layers, so an unknown /api path is answered *inside* them: it gets
