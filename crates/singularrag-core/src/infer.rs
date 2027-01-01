@@ -3,7 +3,7 @@
 //! and placed on the lines of the JSON they came from. This is the only module that
 //! names `quicktype_core`. Sample values never leave this module.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use quicktype_core::{
     get_target_language, json_input_for_target_language, quicktype_multi_file_sync, InputData,
@@ -12,7 +12,8 @@ use quicktype_core::{
 use serde_json::Value;
 use tree_sitter::{Node, Parser};
 
-use crate::lang::{Tag, SIGNATURE_MAX};
+use crate::lang::{Language, Tag, SIGNATURE_MAX};
+use crate::{Error, Result};
 
 /// Bumped whenever this module changes what it emits, or the quickertype version changes.
 /// It is a JSON file's stamp (`index::record_stamp`) and part of a code file's, so an
@@ -478,6 +479,121 @@ pub fn tags(source: &str, stem: &str, jsonl: bool) -> Vec<Tag> {
     out
 }
 
+// ---- Code that names a record file (spec §3) ----
+
+/// `dir/../x` style joins without touching the file system; `None` when the path climbs
+/// above the corpus root.
+fn resolve_relative(file: &str, rel: &str) -> Option<String> {
+    let mut parts: Vec<&str> = file.split('/').collect();
+    parts.pop();
+    for seg in rel.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            s => parts.push(s),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+fn last_two(path: &str) -> Option<&str> {
+    let mut slashes = path.rmatch_indices('/');
+    slashes.next()?;
+    Some(match slashes.next() {
+        Some((i, _)) => &path[i + 1..],
+        None => path,
+    })
+}
+
+/// The type names a string literal in `file` points at: a relative string resolved
+/// against the file's folder, or a string that is a record file's path from the root, or
+/// ends with `/` and its last two segments, or is those two segments.
+fn named_by<'a>(
+    file: &str,
+    text: &str,
+    paths: &'a BTreeMap<String, Vec<String>>,
+) -> Vec<&'a String> {
+    if text.starts_with("./") || text.starts_with("../") {
+        return resolve_relative(file, text)
+            .and_then(|p| paths.get(&p))
+            .map(|ts| ts.iter().collect())
+            .unwrap_or_default();
+    }
+    let text = text.trim_start_matches('/');
+    let mut out = Vec::new();
+    for (p, ts) in paths {
+        // A root-level record file has only its bare name, which is never enough.
+        let hit = (text == p && p.contains('/'))
+            || last_two(p).is_some_and(|two| {
+                text == two
+                    || text
+                        .strip_suffix(two)
+                        .is_some_and(|rest| rest.ends_with('/'))
+            });
+        if hit {
+            out.extend(ts.iter());
+        }
+    }
+    out
+}
+
+/// Where code names a record file in a string literal (an import's source is one).
+/// Returns `(type name, 1-based line)`, deduplicated, in order. Comments and identifiers
+/// never count, nor does a bare file name.
+pub fn path_mentions(
+    lang: Language,
+    source: &str,
+    file: &str,
+    paths: &BTreeMap<String, Vec<String>>,
+) -> Result<Vec<(String, u32)>> {
+    if paths.is_empty() || !source.contains(".json") && !source.contains(".ndjson") {
+        return Ok(Vec::new());
+    }
+    let (language, kind): (tree_sitter::Language, &str) = match lang {
+        Language::TypeScript => (
+            tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+            "string_fragment",
+        ),
+        Language::Tsx => (
+            tree_sitter_typescript::LANGUAGE_TSX.into(),
+            "string_fragment",
+        ),
+        Language::JavaScript => (tree_sitter_javascript::LANGUAGE.into(), "string_fragment"),
+        Language::Rust => (tree_sitter_rust::LANGUAGE.into(), "string_content"),
+        _ => return Ok(Vec::new()),
+    };
+    let mut parser = Parser::new();
+    parser
+        .set_language(&language)
+        .map_err(|e| Error::Tags(format!("{e:?}")))?;
+    let tree = parser
+        .parse(source, None)
+        .ok_or_else(|| Error::Tags("parse returned nothing".into()))?;
+    let mut out: Vec<(String, u32)> = Vec::new();
+    let mut cursor = tree.walk();
+    loop {
+        let n = cursor.node();
+        if n.kind() == kind {
+            let line = line_at(source, n.start_byte());
+            for t in named_by(file, &source[n.byte_range()], paths) {
+                if !out.iter().any(|(name, l)| name == t && *l == line) {
+                    out.push((t.clone(), line));
+                }
+            }
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return Ok(out);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -745,5 +861,96 @@ mod tests {
         assert_eq!(tag(&ts, "Row").line_start, 2);
         let f = ts.iter().find(|t| t.kind == "field").unwrap();
         assert_eq!(f.line_start, 2);
+    }
+
+    fn paths() -> BTreeMap<String, Vec<String>> {
+        BTreeMap::from([
+            (
+                "fixtures/invoices.json".to_string(),
+                vec!["Invoice".to_string()],
+            ),
+            (
+                "data/seed.json".to_string(),
+                vec!["Coupon".to_string(), "Plan".to_string()],
+            ),
+            (
+                "other/fixtures/invoices.json".to_string(),
+                vec!["Invoice".to_string()],
+            ),
+            ("top.json".to_string(), vec!["Top".to_string()]),
+        ])
+    }
+
+    fn mentions(file: &str, src: &str) -> Vec<(String, u32)> {
+        path_mentions(Language::TypeScript, src, file, &paths()).unwrap()
+    }
+
+    #[test]
+    fn a_relative_string_is_resolved_against_the_code_files_folder() {
+        assert_eq!(
+            mentions(
+                "src/billing/seed.ts",
+                "import seed from \"../../data/seed.json\";\n"
+            ),
+            vec![("Coupon".to_string(), 1), ("Plan".to_string(), 1)]
+        );
+        assert_eq!(
+            mentions("load.ts", "const a = 1;\nimport t from './top.json';\n"),
+            vec![("Top".to_string(), 2)]
+        );
+        assert!(mentions("src/a.ts", "import t from './top.json';\n").is_empty());
+        assert!(mentions("a.ts", "import t from '../../top.json';\n").is_empty());
+    }
+
+    #[test]
+    fn a_string_ending_in_the_last_two_segments_links_every_file_they_fit() {
+        let m = mentions(
+            "src/x.ts",
+            "export function f() {\n  return read(\"fixtures/invoices.json\");\n}\n",
+        );
+        assert_eq!(m, vec![("Invoice".to_string(), 2)]);
+        let m = mentions("src/x.ts", "const p = `${root}/data/seed.json`;\n");
+        assert_eq!(m, vec![("Coupon".to_string(), 1), ("Plan".to_string(), 1)]);
+    }
+
+    #[test]
+    fn a_bare_file_name_and_a_longer_name_do_not_link() {
+        assert!(mentions("src/x.ts", "read(\"invoices.json\");\n").is_empty());
+        assert!(mentions("src/x.ts", "read(\"top.json\");\n").is_empty());
+        assert!(mentions("src/x.ts", "read(\"myfixtures/invoices.json\");\n").is_empty());
+        assert!(mentions("src/x.ts", "read(\"fixtures/invoices.json.bak\");\n").is_empty());
+        assert!(mentions(
+            "src/x.ts",
+            "// fixtures/invoices.json\nconst invoices = 1;\n"
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn rust_strings_link_too_and_other_languages_do_not() {
+        let m = path_mentions(
+            Language::Rust,
+            "fn f() -> &'static str {\n    include_str!(\"../fixtures/invoices.json\")\n}\n",
+            "src/lib.rs",
+            &paths(),
+        )
+        .unwrap();
+        assert_eq!(m, vec![("Invoice".to_string(), 2)]);
+        assert!(path_mentions(
+            Language::Markdown,
+            "fixtures/invoices.json",
+            "a.md",
+            &paths()
+        )
+        .unwrap()
+        .is_empty());
+        assert!(path_mentions(
+            Language::TypeScript,
+            "read(\"fixtures/invoices.json\")",
+            "a.ts",
+            &BTreeMap::new()
+        )
+        .unwrap()
+        .is_empty());
     }
 }
