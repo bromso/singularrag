@@ -18,6 +18,10 @@ use crate::Result;
 /// A passage longer than this many lines is cut at a line end.
 pub const MAX_LINES: u32 = 400;
 
+/// A passage is also cut once this many bytes of text are shown: one minified line
+/// can be a whole file.
+pub const MAX_BYTES: usize = 64 * 1024;
+
 /// One exact slice of the file: `text == file[byte_start..byte_start + text.len()]`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Span {
@@ -164,6 +168,9 @@ fn line_at(starts: &[usize], byte: usize) -> u32 {
 /// `range` without leading blank lines and trailing whitespace; `None` when nothing
 /// is left. The result is still a slice of `source`.
 fn trimmed(source: &str, (mut s, mut e): (usize, usize)) -> Option<(usize, usize)> {
+    if source[s..e].starts_with('\u{feff}') {
+        s += '\u{feff}'.len_utf8();
+    }
     let text = &source[s..e];
     e = s + text.trim_end().len();
     // drop whole leading blank lines, keeping the first text line's indentation
@@ -262,9 +269,10 @@ pub fn render(ws: &Workspace, loc: &Located) -> Result<std::result::Result<Passa
     items.extend(gaps.into_iter().map(|(b, g)| (b, Part::Gap(g))));
     items.sort_by_key(|(b, _)| *b);
 
-    // Cut at a line end once MAX_LINES lines of text are shown.
+    // Cut at a line end once MAX_LINES lines or MAX_BYTES bytes of text are shown; a
+    // single line longer than the byte budget is cut inside, on a character boundary.
     let mut parts = Vec::new();
-    let (mut shown, mut total, mut truncated) = (0u32, 0u32, false);
+    let (mut shown, mut bytes, mut total, mut truncated) = (0u32, 0usize, 0u32, false);
     for (_, part) in items {
         match part {
             Part::Gap(g) => {
@@ -278,20 +286,36 @@ pub fn render(ws: &Workspace, loc: &Located) -> Result<std::result::Result<Passa
                 if truncated {
                     continue;
                 }
+                let mut keep = span.text.len();
                 if shown + lines > MAX_LINES {
+                    let end = starts[(span.line_start - 1 + (MAX_LINES - shown)) as usize];
+                    keep = end.saturating_sub(span.byte_start);
+                }
+                if bytes + keep > MAX_BYTES {
+                    keep = MAX_BYTES - bytes;
+                    while !span.text.is_char_boundary(keep) {
+                        keep -= 1;
+                    }
+                    // Prefer a line end when the budget holds at least one whole line.
+                    if let Some(nl) = span.text[..keep].rfind('\n') {
+                        keep = nl;
+                    }
+                }
+                if keep < span.text.len() {
                     truncated = true;
-                    let keep = MAX_LINES - shown;
-                    if keep == 0 {
+                    let kept = if keep == MAX_BYTES - bytes && !span.text[..keep].contains('\n') {
+                        &span.text[..keep]
+                    } else {
+                        span.text[..keep].trim_end()
+                    };
+                    if kept.is_empty() {
                         continue;
                     }
-                    let end = starts[(span.line_start - 1 + keep) as usize];
-                    let text = source[span.byte_start..end].trim_end();
-                    span.line_end = span.line_start + keep - 1;
-                    span.text = text.to_string();
-                    shown += keep;
-                } else {
-                    shown += lines;
+                    span.line_end = span.line_start + kept.matches('\n').count() as u32;
+                    span.text = kept.to_string();
                 }
+                shown += span.line_end - span.line_start + 1;
+                bytes += span.text.len();
                 parts.push(Part::Text(span));
             }
         }
@@ -344,27 +368,6 @@ pub struct CheckReport {
     pub failures: Vec<String>,
 }
 
-/// Where a Markdown file's front matter ends: it opens the file with `---` or `+++`
-/// and runs through the next line that repeats the fence.
-fn front_matter_end(source: &str) -> usize {
-    let Some(fence) = ["---", "+++"].into_iter().find(|f| {
-        source
-            .strip_prefix(f)
-            .is_some_and(|r| r.starts_with('\n') || r.starts_with("\r\n"))
-    }) else {
-        return 0;
-    };
-    let mut at = source.find('\n').map_or(source.len(), |i| i + 1);
-    while at < source.len() {
-        let end = source[at..].find('\n').map_or(source.len(), |i| at + i + 1);
-        if source[at..end].trim_end() == fence {
-            return end;
-        }
-        at = end;
-    }
-    0
-}
-
 /// `None` when every byte of a Markdown file that is not whitespace and not front
 /// matter belongs to exactly one section (or to the document); else what is wrong.
 fn tiling_fault(source: &str, stem: &str) -> Option<String> {
@@ -377,7 +380,7 @@ fn tiling_fault(source: &str, stem: &str) -> Option<String> {
             }
         }
     }
-    let front = front_matter_end(source);
+    let front = crate::doc::front_matter_range(source).map_or(0, |r| r.1);
     let starts = line_starts(source);
     for (i, b) in source.bytes().enumerate() {
         if b.is_ascii_whitespace() {
@@ -613,6 +616,50 @@ mod tests {
             texts(&get(&store, &ws, "s.md", "Part")),
             ["Part\n----\n\nPart text."]
         );
+    }
+
+    #[test]
+    fn sibling_setext_headings_are_each_marked_in_the_document() {
+        let src =
+            "A\n===\n\ntext a\n\nB\n===\n\ntext b\n\nPart\n----\n\npart\n\nC\n===\n\ntext c\n";
+        let (_d, store, ws) = setup(&[("s.md", src)]);
+        assert_eq!(
+            gaps(&get(&store, &ws, "s.md", "s")),
+            [("A", 1), ("B", 6), ("C", 16)]
+        );
+        assert_eq!(gaps(&get(&store, &ws, "s.md", "A")), []);
+        assert_eq!(gaps(&get(&store, &ws, "s.md", "B")), [("Part", 11)]);
+        assert!(check_all(&store, &ws).unwrap().failures.is_empty());
+    }
+
+    #[test]
+    fn front_matter_is_not_shown_when_closed_with_dots_or_opened_after_a_byte_order_mark() {
+        let dots = "---\ntitle: hidden-dots\n...\nPreamble.\n\n# H\n\nText.\n";
+        let bom = "\u{feff}---\ntitle: hidden-bom\n---\nPreamble.\n\n# H\n\nText.\n";
+        let (_d, store, ws) = setup(&[("dots.md", dots), ("bom.md", bom)]);
+        assert_eq!(texts(&get(&store, &ws, "dots.md", "dots")), ["Preamble."]);
+        assert_eq!(texts(&get(&store, &ws, "bom.md", "bom")), ["Preamble."]);
+        let rep = check_all(&store, &ws).unwrap();
+        assert!(rep.failures.is_empty(), "{:#?}", rep.failures);
+    }
+
+    #[test]
+    fn one_very_long_line_is_cut_by_size() {
+        let src = format!(
+            "export function big() {{ return \"{}\"; }}\n",
+            "å".repeat(150_000)
+        );
+        let (_d, store, ws) = setup(&[("src/min.ts", &src)]);
+        let p = get(&store, &ws, "src/min.ts", "big");
+        assert!(p.truncated);
+        let Part::Text(s) = &p.parts[0] else { panic!() };
+        assert!(
+            s.text.len() <= MAX_BYTES && s.text.len() > MAX_BYTES - 4,
+            "{}",
+            s.text.len()
+        );
+        assert_eq!(&src[..s.text.len()], s.text);
+        assert_eq!((s.line_start, s.line_end, p.total_lines), (1, 1, 1));
     }
 
     #[test]
@@ -875,5 +922,62 @@ mod tests {
             println!("  {f}");
         }
         assert!(rep.failures.is_empty());
+    }
+
+    /// The bodies this build extracts against the bodies an index already holds:
+    /// `SINGULARRAG_PASSAGE_CORPUS=<folder indexed by another binary> cargo test -p
+    /// singularrag-core bodies_match_a_corpus_index -- --ignored --nocapture`. The caches
+    /// are keyed by body hash, so a difference costs model calls.
+    #[test]
+    #[ignore]
+    fn bodies_match_a_corpus_index() {
+        let dir = std::env::var("SINGULARRAG_PASSAGE_CORPUS").expect("set the corpus folder");
+        let dir = std::path::Path::new(&dir);
+        let store = Store::open_read_only(&dir.join(".singularrag/index.db")).unwrap();
+        let ws = Workspace::open(dir).unwrap();
+        let files: Vec<(i64, String)> = store
+            .conn()
+            .prepare("SELECT id, path FROM files WHERE skipped_reason IS NULL ORDER BY path")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        let (mut compared, mut differ, mut docs) = (0, 0, 0);
+        for (file_id, path) in files {
+            let Some(lang) = Language::from_path(&path).filter(|l| l.is_document()) else {
+                continue;
+            };
+            let source = std::fs::read_to_string(resolve(&ws, &path).unwrap()).unwrap();
+            let base = path.rsplit('/').next().unwrap_or(&path);
+            let stem = base.rsplit_once('.').map_or(base, |(s, _)| s);
+            let d = crate::doc::extract(lang, &source, stem).unwrap();
+            docs += 1;
+            for (i, body) in &d.bodies {
+                let t = &d.tags[*i];
+                if body.trim().is_empty() {
+                    continue;
+                }
+                let stored: Option<String> = store
+                    .conn()
+                    .query_row(
+                        "SELECT f.content FROM symbols s JOIN sections_fts f ON f.rowid = s.id
+                         WHERE s.file_id = ?1 AND s.name = ?2 AND s.line_start = ?3 AND s.kind = ?4",
+                        params![file_id, t.name, t.line_start, t.kind],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .unwrap();
+                compared += 1;
+                if stored.as_deref() != Some(body.as_str()) {
+                    differ += 1;
+                    if differ <= 5 {
+                        println!("  differs: {path}::{}:{}", t.name, t.line_start);
+                    }
+                }
+            }
+        }
+        println!("BODIES_CHECK documents={docs} bodies={compared} differ={differ}");
+        assert_eq!(differ, 0);
     }
 }

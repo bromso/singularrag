@@ -133,3 +133,15 @@ test("the text reloads when the index changes, keeping the old text until the an
   await act(async () => { next.resolve({ unavailable: "changed" }); });
   expect(screen.getByText(/This file changed since it was indexed/)).toBeTruthy();
 });
+
+test("a passage cut inside a long line says so without counting lines", async () => {
+  renderText(async () => passage({ parts: [{ type: "text", line_start: 1, line_end: 1, text: "x".repeat(50) }], truncated: true, total_lines: 1 }));
+  expect(await screen.findByText("Showing the start of this text. The rest is too long to show.")).toBeTruthy();
+});
+
+test("a symbol with no text of its own says so", async () => {
+  const { container } = renderText(async () => passage({ parts: [], total_lines: 0 }));
+  expect(await screen.findByText("This symbol has no text of its own.")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Text" })).toBeNull();
+  expect((await axe.run(container)).violations).toEqual([]);
+});

@@ -48,6 +48,29 @@ pub struct Own {
     pub children: Vec<usize>,
 }
 
+/// A Markdown file's front matter: it opens the file, after an optional byte-order
+/// mark, with a `---` or `+++` line and runs through the next line that repeats the
+/// fence, or `...` for YAML.
+pub(crate) fn front_matter_range(source: &str) -> Option<(usize, usize)> {
+    let body = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let skip = source.len() - body.len();
+    let first_end = body.find('\n')? + 1;
+    let fence = body[..first_end].trim_end();
+    if fence != "---" && fence != "+++" {
+        return None;
+    }
+    let mut at = first_end;
+    while at < body.len() {
+        let end = body[at..].find('\n').map_or(body.len(), |i| at + i + 1);
+        let line = body[at..end].trim_end();
+        if line == fence || (fence == "---" && line == "...") {
+            return Some((0, skip + end));
+        }
+        at = end;
+    }
+    None
+}
+
 /// `span` minus `kids` and `skip`, in order, without the pieces that hold only
 /// whitespace. `kids` are the subsections with a tag of their own; one that starts
 /// inside an earlier one belongs to that one and is not listed as a child here.
@@ -316,14 +339,27 @@ fn markdown(source: &str, stem: &str) -> Result<DocExtract> {
     // The document body is the whole prose minus fences; sections get their own bodies
     // below and the document row keeps only what no section owns (the preamble).
     let mut own_sections: Vec<(usize, usize)> = Vec::new();
-    walk_sections(tree.root_node(), source, &fences, &mut d, &mut own_sections);
+    let mut doc_kids: Vec<(usize, usize)> = Vec::new();
+    walk_sections(
+        tree.root_node(),
+        source,
+        &fences,
+        &mut d,
+        &mut own_sections,
+        &mut doc_kids,
+    );
     let mut cuts = fences.clone();
     cuts.extend(own_sections.iter().copied());
     d.bodies.insert(0, (0, blank(source, 0, &cuts)));
+    // The parser misses front matter closed with `...` or opened after a byte-order
+    // mark. Bodies keep the parser's view (their hashes key the caches); what a reader
+    // is shown leaves out both.
+    let mut own_front = front.clone();
+    own_front.extend(front_matter_range(source));
     // What the document itself owns: the preamble, minus front matter and sections.
     d.owns.insert(
         0,
-        own_of(0, source, (0, source.len()), &own_sections, &front),
+        own_of(0, source, (0, source.len()), &doc_kids, &own_front),
     );
     let prose = blank(source, 0, &fences);
     mentions_in(&prose, 0, source, &mut d.mentions);
@@ -391,6 +427,10 @@ fn walk_sections(
     fences: &[(usize, usize)],
     d: &mut DocExtract,
     own: &mut Vec<(usize, usize)>,
+    // Each tagged section's own span, for the parent's `Own::children`. Unlike `own`,
+    // which feeds the bodies and must not change, a later setext sibling that the
+    // parser keeps inside a section's node is reported to the level it belongs to.
+    kids_out: &mut Vec<(usize, usize)>,
 ) {
     let mut c = n.walk();
     let kids: Vec<Node> = n.children(&mut c).collect();
@@ -409,6 +449,7 @@ fn walk_sections(
             d.tags
                 .push(tag(&name, "section", source, child.start_byte(), end, sig));
             own.push((child.start_byte(), end));
+            kids_out.push((child.start_byte(), end));
             let mut cuts: Vec<(usize, usize)> = fences.to_vec();
             cuts.push((child.start_byte(), child.end_byte()));
             let nested = nested_ranges(&kids, i + 1, end, n.end_byte());
@@ -428,7 +469,7 @@ fn walk_sections(
             .child(0)
             .filter(|h| h.kind() == "atx_heading" || h.kind() == "setext_heading");
         let Some(h) = heading else {
-            walk_sections(child, source, fences, d, own);
+            walk_sections(child, source, fences, d, own, kids_out);
             continue;
         };
         let level = heading_level(h);
@@ -456,14 +497,13 @@ fn walk_sections(
         own.push((child.start_byte(), child.end_byte()));
         // Body: this section minus fences minus child sections that get their own tag.
         let mut child_own: Vec<(usize, usize)> = Vec::new();
-        walk_sections(child, source, fences, d, &mut child_own);
-        d.owns.push(own_of(
-            idx,
-            source,
-            (child.start_byte(), end),
-            &child_own,
-            &[],
-        ));
+        let mut child_kids: Vec<(usize, usize)> = Vec::new();
+        walk_sections(child, source, fences, d, &mut child_own, &mut child_kids);
+        kids_out.push((child.start_byte(), end));
+        let (inside, after): (Vec<_>, Vec<_>) = child_kids.into_iter().partition(|&(s, _)| s < end);
+        kids_out.extend(after);
+        d.owns
+            .push(own_of(idx, source, (child.start_byte(), end), &inside, &[]));
         let mut cuts: Vec<(usize, usize)> = fences.to_vec();
         cuts.extend(child_own);
         cuts.push((h.start_byte(), h.end_byte()));

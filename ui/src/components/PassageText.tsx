@@ -53,6 +53,7 @@ export function PassageText({ path, name, line, version, load, onGap }: {
 }
 
 function Shown({ passage, onGap }: { passage: Passage; onGap: (gap: Gap) => void }) {
+  if (passage.parts.length === 0) return <p className="text-muted-foreground">This symbol has no text of its own.</p>;
   let shown = 0;
   for (const p of passage.parts) if (p.type === "text") shown += p.line_end - p.line_start + 1;
   return (
@@ -77,7 +78,13 @@ function Shown({ passage, onGap }: { passage: Passage; onGap: (gap: Gap) => void
           </div>
         ))}
       </div>
-      {passage.truncated && <p className="mt-1 text-xs text-muted-foreground">Showing the first {shown.toLocaleString("en-US")} of {passage.total_lines.toLocaleString("en-US")} lines.</p>}
+      {passage.truncated && (
+        <p className="mt-1 text-xs text-muted-foreground">
+          {shown < passage.total_lines
+            ? `Showing the first ${shown.toLocaleString("en-US")} of ${passage.total_lines.toLocaleString("en-US")} lines.`
+            : "Showing the start of this text. The rest is too long to show."}
+        </p>
+      )}
     </>
   );
 }

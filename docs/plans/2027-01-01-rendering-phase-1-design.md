@@ -163,3 +163,27 @@ Open points, answered:
 Found and left as it is:
 
 - **At 320 px the app shell scrolls sideways.** Its three columns have fixed minimum widths. The Text region wraps and does not scroll sideways inside its column, and holds under the text-spacing overrides. The shell's layout predates this phase.
+
+## The final review (2027-01-01)
+
+One independent reviewer read the whole branch. It found no way to read bytes the secret check had not seen, or bytes outside the roots. Fixed, each with a test that failed first:
+
+- Sibling setext headings after the first were marked as a subsection nowhere.
+- Front matter closed with `...`, or opened after a byte-order mark, was shown.
+- The 400-line cut did not bound size. A passage is now also cut at 64 KiB, inside a line if one line alone is longer.
+- A symbol with no text of its own showed an empty region. It now says so.
+
+Not fixed, the owner's call:
+
+- **An HTML section shows only its heading element.** Showing the text under it means defining where an HTML section ends, which the index does not do today.
+
+Deferred, minor:
+
+- The lookup ignores the symbol's kind, so an HTML element and a section with the same name and line share one answer.
+- Subsections that start after a cut are not listed.
+- If the second parse ever missed a Markdown section, its raw lines would be served. It should answer "not indexed"; no input was found that triggers it.
+- "Loading text…" is a status mounted with its text, so a screen reader may skip it or repeat it on every selection.
+- After the tree row loses focus, a file edit that moves the heading reloads with the old line and says the symbol is not in the index.
+- A non-numeric `line` gets a plain-text 400, not the JSON error body.
+- The file is read and parsed on the async worker.
+- Tests: the bodies pin covers one synthetic document per format; the `changed` answer over HTTP accepts either outcome; copy without line numbers is asserted by class only.

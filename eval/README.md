@@ -650,7 +650,14 @@ Each corpus was copied to a scratch folder and indexed there with this branch's 
 
 No file read as changed or as not indexed. Withheld symbols are config keys, inferred types and fields, and the document symbol of a data file; umami's 77,001 are almost all JSON keys.
 
-The corpus check found nothing. A test written for the gap markers did: a setext heading nested under another setext heading was marked as a subsection in both its parent and its grandparent. Fixed on the branch before the numbers above were taken.
+The corpus check found nothing. Tests and the final review did, all fixed on the branch before the numbers here were taken again (they did not move):
+
+- a setext heading nested under another setext heading was marked as a subsection in both its parent and its grandparent;
+- sibling setext headings after the first were marked as a subsection nowhere;
+- front matter closed with `...`, or opened after a byte-order mark, was shown;
+- the 400-line cut did not bound size: one minified line returned a whole file. A passage is now also cut at 64 KiB.
+
+**Bodies.** The section bodies this branch extracts were compared with the ones each index holds, as built by `main`'s binary: 53 bodies in umami, 68 in hono, 983 in the handbook and 243 in the repo corpus, none different.
 
 **The gate.** Every walk file and the tier-one sets at 4096, `main` (`97a4c87`) against this branch, each on its own scratch copy. Every report is identical line for line, seeds on and seeds off.
 
@@ -671,12 +678,15 @@ The recorded value of the docs set, seeds on, is **0.694** from the merge of the
 
 The two extracted corpora kept their extraction under both binaries: 3,003 entities and 3,595 steps in the handbook, 1,174 and 1,329 in the repo corpus.
 
-**Binary.** `cargo build -p singularrag --release --locked`: 24,533,264 bytes on `main`, 24,583,520 on this branch.
+**Binary.** `cargo build -p singularrag --release --locked`: 24,533,264 bytes on `main`, 24,583,600 on this branch.
 
 **Not measured.** Whether reading the text helps a person answer a question. Phase 2 of the rendering plan adds the walk kind that can say so.
 
+**Known limits.** An HTML section shows its heading element only; the text under it is reached through the file's document symbol. The coverage check is for Markdown and does not check that every section is some parent's marked subsection.
+
 ```
 SINGULARRAG_PASSAGE_CORPUS=<indexed scratch copy> cargo test --release -p singularrag-core --lib passage_check_on_a_corpus -- --ignored --nocapture
+SINGULARRAG_PASSAGE_CORPUS=<copy indexed by main> cargo test --release -p singularrag-core --lib bodies_match_a_corpus_index -- --ignored --nocapture
 ```
 
 ## Tier two
