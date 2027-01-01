@@ -161,6 +161,16 @@ Postman collections, JSON Schema files, GraphQL, YAML or CSV records, single-obj
 
 **Knowledge bundle:** a new decision concept for inferred types as symbols, updates to the indexer and index-tables concepts, and a log line, all as drafts.
 
+## Amendments found while writing the plan
+
+Reading the indexer changed five things. The plan follows these; the sections above are rewritten to match in the plan's last task.
+
+- **Size:** JSON over 256 KB is already skipped as too large, and a file averaging over 500 bytes a line as minified. Those limits stay; the 8 MB limit is dropped.
+- **Key symbols:** a top-level array has only a document symbol today, so there is nothing to drop. Record files gain types and lose nothing.
+- **Recording failures:** a file is indexed or skipped with one reason. A failed inference, or fields over the limits, is not recorded anywhere.
+- **Links:** refs match symbols by name. Type names stay plain, so code that references a type or class with the same name is linked as well as code that names the file's path. Decided with the owner on 2027-01-01.
+- **Imports:** the indexer resolves none. The path rule reads string literals, which an import's source is; a relative string is resolved against the code file's folder.
+
 ## Open points
 
 - Whether the existing JSON syntax tree gives key lines cheaply for large arrays, or needs its own pass.
