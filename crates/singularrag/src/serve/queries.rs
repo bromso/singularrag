@@ -366,12 +366,24 @@ pub fn tree(store: &Store) -> Result<Vec<TreeFile>> {
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        for s in symbols.iter_mut().filter(|s| s.kind == "column") {
+        for s in symbols
+            .iter_mut()
+            .filter(|s| s.kind == "column" || s.kind == "field")
+        {
             s.refs = refs
                 .query_map(params![fid, s.line_start, s.line_end], |r| {
                     r.get::<_, String>(0)
                 })?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
+            // Several fields of a record can share a line, and each reference there belongs
+            // to one of them: a field keeps only the type its own signature names.
+            if s.kind == "field" {
+                let named: Vec<&str> = s
+                    .signature
+                    .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
+                    .collect();
+                s.refs.retain(|r| named.contains(&r.as_str()));
+            }
         }
         out.push(TreeFile {
             path,

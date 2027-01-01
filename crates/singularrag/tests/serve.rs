@@ -642,3 +642,31 @@ async fn the_tree_carries_a_columns_foreign_key_targets_and_nothing_for_tables()
     assert_eq!(table["kind"], "table");
     assert!(table.get("refs").is_none());
 }
+
+#[tokio::test]
+async fn the_tree_carries_the_nested_type_a_field_holds_and_only_that_one() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("fixtures")).unwrap();
+    // both nested objects sit on one line: each field must name its own type only
+    std::fs::write(
+        dir.path().join("fixtures/pairs.json"),
+        "[\n  { \"id\": 1, \"left\": { \"x\": 1 }, \"right\": { \"y\": 2 } }\n]\n",
+    )
+    .unwrap();
+    let s = spawn(dir.path());
+    let tree: serde_json::Value = get(&s, "/tree").await.json().await.unwrap();
+    let file = tree
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "fixtures/pairs.json")
+        .expect("the record file in the tree");
+    let syms = file["symbols"].as_array().unwrap();
+    let by = |name: &str| syms.iter().find(|s| s["name"] == name).unwrap();
+    assert_eq!(by("Pair")["kind"], "type");
+    assert_eq!(by("Pair.left")["kind"], "field");
+    assert_eq!(by("Pair.left")["refs"], serde_json::json!(["Pair.Left"]));
+    assert_eq!(by("Pair.right")["refs"], serde_json::json!(["Pair.Right"]));
+    assert!(by("Pair.id").get("refs").is_none(), "{}", by("Pair.id"));
+    assert!(by("Pair").get("refs").is_none());
+}
