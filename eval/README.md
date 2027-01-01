@@ -631,7 +631,9 @@ No walk moved. One tier-one question moved: D6 lost its second gold, `crates/sin
 
 The gate also found a defect, fixed on the branch: a JSON Lines file's document symbol carried the file's raw first line as its signature, which stored a sample value. It now carries the format name, as JSON files do.
 
-**Binary.** `cargo build -p singularrag --release --locked`: 17.3 MB on `main`, 23.6 MB on this branch.
+The final review found two more defects, fixed on the branch before these numbers were re-run (they did not move): a string field that quickertype judges an enum was shown as `object`, and a `.jsonl` file that an older build had skipped stayed skipped on an existing index until it changed.
+
+**Binary.** `cargo build -p singularrag --release --locked`: 17.3 MB on `main`, 23.5 MB on this branch.
 
 ## Tier two
 

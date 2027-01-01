@@ -38,7 +38,7 @@ Decide which files are indexed, skipped, re-indexed or removed, and write the re
 
 ## Invariants
 
-- A change to what a refresh writes for a file (extraction, content skip rules, secret rules) needs a `SCHEMA_VERSION` bump, or unchanged files keep their old rows. A change to what `table_mentions` emits bumps `MENTION_RULE` instead, which `vocab_hash` mixes in when the vocabulary is not empty, so code files are read once more. There is no other extractor version: an unchanged file is otherwise not parsed again.
+- A change to what a refresh writes for a file (extraction, content skip rules, secret rules) needs a `SCHEMA_VERSION` bump, or unchanged files keep their old rows. A change to what `table_mentions` emits bumps `MENTION_RULE` instead, which `vocab_hash` mixes in when the vocabulary is not empty, so code files are read once more. A change to what inference emits bumps `INFER_RULE`, which re-reads JSON files once. There is no other extractor version: an unchanged file is otherwise not parsed again.
 - A skip decided from the file (too large, secret, parse error and the like) stores its real `mtime_ms` and `size`, so it is not read again until it changes. A skip decided by the walk (`denylisted`, `outside-root`) stores 0 and 0, so the file is read as changed once the walk returns it again: its deny pattern lifted, or its link resolving inside the root.
 - A refresh is not one transaction. Each file commits on its own and so does the removal pass. A refresh that fails keeps what it has written and leaves `index_version` and `indexed_at_ms` old, and a file counted in `remaining` keeps its old rows.
 - Removal is by absence from the walk: every known path that the walk returns neither to read nor as a skip is deleted, knowledge rows included, whatever the deadline. A walk change that drops entries deletes their knowledge rows; the cached model answers survive.
@@ -50,6 +50,7 @@ Decide which files are indexed, skipped, re-indexed or removed, and write the re
 - Vanished and newly ignored files are removed after the schema files and before the vocabulary is loaded, so a removed schema file's aliases do not reach the code pass.
 - An indexed file is stamped in `files.vocab`: a schema file with the hash of the empty vocabulary, a JSON file with `infer:` and the inference rule's version, code and other documents with the code stamp. The code stamp is the hash of the loaded vocabulary, extended with the record files' paths, their type names and the inference rule only when the corpus has record files. A skipped file has no stamp.
 - A code file or a JSON file that was indexed and whose stamp differs from its current one is re-indexed even when its content is unchanged, and only until the stamp matches. Other documents, schema files and skipped files are never forced.
+- A file skipped as `unsupported-language` is read again, unchanged, once the build has a parser for its extension.
 - A file whose content hash is unchanged, and that is not forced, gets only its `mtime_ms` and `size` updated. Its symbols and knowledge rows survive.
 - The rows of one file are written in one transaction. The deadline is checked before a file is started, so a changed file is either fully written or counted in `remaining`.
 - A cut-off run still writes `index_version` and `indexed_at_ms`.

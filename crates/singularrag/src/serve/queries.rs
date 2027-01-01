@@ -380,7 +380,9 @@ pub fn tree(store: &Store) -> Result<Vec<TreeFile>> {
             if s.kind == "field" {
                 let named: Vec<&str> = s
                     .signature
-                    .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
+                    // split on what a signature puts around a type name, nothing else:
+                    // a name can hold a hyphen or any other character of a JSON key
+                    .split([' ', '|', '(', ')', '[', ']', '?'])
                     .collect();
                 s.refs.retain(|r| named.contains(&r.as_str()));
             }

@@ -8,7 +8,7 @@ A corpus often holds JSON whose shape is written down nowhere: fixtures, seeds, 
 
 The shapes are inferred with [quickertype](https://github.com/EloB/quickertype), a Rust port of quicktype, used as a library.
 
-Success: the four fixture walks pass, every existing walk keeps its score, and tier one on the existing sets does not drop.
+Success: the four fixture walks pass, every existing walk keeps its score, and tier one on the existing sets does not drop. Outcome: the walks hold; tier one on the docs set dropped from 0.736 to 0.694 (one gold of one question), so this criterion is not met. The cause and a reproduction on `main` are in the eval README; whether to accept it is the owner's call.
 
 ## Feasibility check (done before this design)
 
@@ -16,7 +16,7 @@ A throwaway program called `quickertype-core` 0.3.0 with default features off:
 
 - One nested JSON sample came back as JSON Schema with three named definitions, each field's type, the required list, and a `date-time` format on a timestamp string.
 - Inference took 3.7 ms.
-- Six crates are new to the lockfile: `quickertype-core`, `quickertype-js-compat`, `stacker`, `psm`, `saphyr-parser`, `arraydeque`.
+- Eight crates are new to the lockfile: `quickertype-core`, `quickertype-js-compat`, `stacker`, `psm`, `saphyr-parser`, `arraydeque`, `ar_archive_writer`, `object` (the spike counted six).
 - The stripped release binary was 8.6 MB against 0.3 MB for an empty program.
 - The crate needs Rust 1.88; the workspace declares 1.85.
 
@@ -104,10 +104,10 @@ No links by field name.
 
 **Fixture `records-mini`,** written by the fixture module:
 
-- `fixtures/users.json`: an array of objects with an optional field, a null, a nested `owner`, and a date.
+- `fixtures/invoices.json`: an array of objects with an optional field, a null, a nested `customer`, and a date.
 - `data/seed.json`: an object holding two arrays.
-- `logs/events.jsonl`.
-- `package.json` and a translations file, which must give no types.
+- `logs/deliveries.jsonl`.
+- `config/billing.json` and a translations file, which must give no types.
 - Two code files: one names `fixtures/invoices.json` in a string inside a function, one imports `data/seed.json`.
 - One document that names a type in prose.
 
@@ -122,7 +122,7 @@ No links by field name.
 
 - The four fixture walks pass.
 - Every existing walk keeps its score.
-- Tier one on the existing sets does not drop. Dropping key symbols for record files could move it, so it is run.
+- Tier one on the existing sets does not drop. It is run; see the outcome under Success.
 
 A personal or private corpus is never used, and no change walk runs against the working repository.
 
@@ -139,7 +139,7 @@ A personal or private corpus is never used, and no change walk runs against the 
 | over the type and field limits | cut, not recorded |
 | a JSON Lines line that is not an object | not a record file |
 
-A test feeds malformed input through `infer.rs` to confirm it returns an error and does not panic.
+A test feeds malformed input through `infer.rs` to confirm it gives no types and does not panic.
 
 **Security**
 
@@ -152,7 +152,7 @@ A test feeds malformed input through `infer.rs` to confirm it returns an error a
 
 - `infer.rs`: the three record shapes, the two non-record shapes, names from file and key, nested qualification, `?` and `| null`, enum cut-off, secret-looking keys, limits, malformed input.
 - Lines: each field points at the right key line, in JSON and JSON Lines.
-- Indexer: record files get types and lose key symbols; other JSON is unchanged; the stamp moves only for JSON files when `INFER_RULE` changes.
+- Indexer: record files get types; other JSON is unchanged; the stamp moves only for JSON files when `INFER_RULE` changes.
 - Links: an import and a path-ending string link; a bare file name does not.
 - UI: the Fields list, the nested-type button, the badge, and an axe run on the type detail.
 - The four fixture walks and the existing suites.
@@ -174,11 +174,14 @@ The sections above say what was built. They differ from what was first approved 
 - **Imports:** the indexer resolves none; the path rule reads string literals.
 - **Same-shaped arrays:** each array of an object is inferred on its own.
 - **The served tree:** the server now attaches a field's nested type, as it does a column's foreign key.
+- **Upgrade:** a `.jsonl` or `.ndjson` file that an older build skipped as `unsupported-language` is read once by this build without having changed.
+- **Enums:** quickertype names a detected enum as a definition of its own; its values are shown sorted, and never under a secret-looking key.
+- **Gate:** tier one on the docs set dropped; see Success.
 
 ## Open points, answered by the build
 
-- Key lines come from a pass over the existing JSON syntax tree; no second parser was needed.
-- The release binary grows from 17.3 MB to 23.6 MB.
+- Key lines come from a second parse of the file with the JSON grammar the indexer already ships; no new parser was added.
+- The release binary grows from 17.3 MB to 23.5 MB.
 - quickertype's nested names cannot be steered; `infer.rs` qualifies each definition by its parent.
 
 ## What the survey found

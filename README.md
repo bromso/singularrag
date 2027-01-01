@@ -12,7 +12,7 @@ cargo install --path crates/singularrag
 
 The UI is embedded in the binary at compile time, so build it first or the install fails: `cd ui && bun install && bun run build`.
 
-Requires a Rust toolchain (1.85+) and Bun. The binary is self-contained; the index lives in `.singularrag/index.db` inside each repo (add it to `.gitignore`; `map.toml` next to it is meant to be committed).
+Requires a Rust toolchain (1.88+) and Bun. The binary is self-contained; the index lives in `.singularrag/index.db` inside each repo (add it to `.gitignore`; `map.toml` next to it is meant to be committed).
 
 ## Connect an agent
 

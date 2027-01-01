@@ -237,8 +237,13 @@ impl<'a> Builder<'a> {
             if let Some(n) = self.visit(def, Some(owner), path.clone()) {
                 return (n.clone(), Some(n));
             }
+            // Not an object definition (or past the type limit): quickertype names a
+            // detected enum and a union as definitions of their own, so read the
+            // definition itself. `secret` travels with it.
             return match self.defs.get(def) {
-                Some(d) if d.get("anyOf").is_some() => self.sig(d, owner, path, secret),
+                Some(d) if d.get("$ref").is_none() && !is_object_def(d) => {
+                    self.sig(d, owner, path, secret)
+                }
                 _ => ("object".into(), None),
             };
         }
@@ -267,7 +272,8 @@ impl<'a> Builder<'a> {
             if secret {
                 return ("string".into(), None);
             }
-            let vals: Vec<String> = vals.iter().map(Value::to_string).collect();
+            let mut vals: Vec<String> = vals.iter().map(Value::to_string).collect();
+            vals.sort();
             return (vals.join(" | "), None);
         }
         match s.get("type").and_then(Value::as_str) {
@@ -327,12 +333,14 @@ fn join(path: &[String]) -> String {
     path.join(&SEP.to_string())
 }
 
-fn line_at(source: &str, byte: usize) -> u32 {
-    source.as_bytes()[..byte.min(source.len())]
-        .iter()
-        .filter(|&&b| b == b'\n')
-        .count() as u32
-        + 1
+fn is_object_def(d: &Value) -> bool {
+    d.get("type").and_then(Value::as_str) == Some("object") || d.get("properties").is_some()
+}
+
+/// A node's first line, 1-based. From the parser's own position: counting newlines up
+/// to a byte offset for every node is quadratic in the file's size.
+fn line_of_node(n: Node) -> u32 {
+    n.start_position().row as u32 + 1
 }
 
 fn walk_tree(n: Node, source: &str, path: &mut Vec<String>, depth: usize, out: &mut Lines) {
@@ -341,10 +349,7 @@ fn walk_tree(n: Node, source: &str, path: &mut Vec<String>, depth: usize, out: &
     }
     match n.kind() {
         "object" => {
-            let span = (
-                line_at(source, n.start_byte()),
-                line_at(source, n.end_byte().saturating_sub(1)),
-            );
+            let span = (line_of_node(n), n.end_position().row as u32 + 1);
             out.objects.entry(join(path)).or_insert(span);
             let mut c = n.walk();
             for pair in n.children(&mut c) {
@@ -359,9 +364,7 @@ fn walk_tree(n: Node, source: &str, path: &mut Vec<String>, depth: usize, out: &
                 };
                 let key = source[k.byte_range()].trim().trim_matches('"').to_string();
                 path.push(key);
-                out.keys
-                    .entry(join(path))
-                    .or_insert(line_at(source, pair.start_byte()));
+                out.keys.entry(join(path)).or_insert(line_of_node(pair));
                 walk_tree(v, source, path, depth + 1, out);
                 path.pop();
             }
@@ -576,7 +579,7 @@ pub fn path_mentions(
     loop {
         let n = cursor.node();
         if n.kind() == kind {
-            let line = line_at(source, n.start_byte());
+            let line = line_of_node(n);
             for t in named_by(file, &source[n.byte_range()], paths) {
                 if !out.iter().any(|(name, l)| name == t && *l == line) {
                     out.push((t.clone(), line));
@@ -952,5 +955,69 @@ mod tests {
         )
         .unwrap()
         .is_empty());
+    }
+
+    fn people(n: usize) -> String {
+        let rows: Vec<String> = (0..n)
+            .map(|i| {
+                format!(
+                    "{{\"id\": {i}, \"status\": \"{}\", \"api_key\": \"{}\", \"tags\": [\"{}\"]}}",
+                    if i % 2 == 0 { "active" } else { "paused" },
+                    if i % 2 == 0 { "k1" } else { "k2" },
+                    if i % 3 == 0 { "red" } else { "blue" },
+                )
+            })
+            .collect();
+        format!("[{}]", rows.join(","))
+    }
+
+    #[test]
+    fn an_enum_quickertype_detects_is_never_shown_as_object() {
+        // Enough repeats for quickertype to call the strings enums, which it emits as a
+        // `$ref` to a named string definition.
+        let ts = infer("people", &people(24));
+        let status = &field(&ts[0], "status").signature;
+        assert!(
+            status == "\"active\" | \"paused\"" || status == "string",
+            "status: {status}"
+        );
+        let tags = &field(&ts[0], "tags").signature;
+        assert!(
+            tags == "(\"blue\" | \"red\")[]" || tags == "string[]",
+            "tags: {tags}"
+        );
+        assert_eq!(ts.len(), 1, "an enum is not a type: {ts:?}");
+    }
+
+    #[test]
+    fn a_detected_enum_under_a_secret_looking_key_shows_no_values() {
+        let ts = infer("people", &people(24));
+        assert_eq!(field(&ts[0], "api_key").signature, "string");
+        for t in &ts {
+            for f in &t.fields {
+                assert!(!f.signature.contains("k1"), "a key's value reached {f:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn placing_lines_in_a_file_at_the_size_limit_is_quick() {
+        let mut src = String::from("[\n");
+        let mut i = 0;
+        while src.len() < 250_000 {
+            src.push_str(&format!(
+                "  {{\n    \"id\": {i},\n    \"name\": \"n{i}\"\n  }},\n"
+            ));
+            i += 1;
+        }
+        src.push_str("  {\n    \"id\": 0,\n    \"name\": \"z\"\n  }\n]\n");
+        let t = std::time::Instant::now();
+        let tags = tags(&src, "rows", false);
+        let took = t.elapsed();
+        assert_eq!(tags.iter().filter(|t| t.kind == "type").count(), 1);
+        let name = tags.iter().find(|t| t.name == "Row.name").unwrap();
+        assert_eq!(name.line_start, 4);
+        // Quadratic line counting took seconds here even in a release build.
+        assert!(took.as_millis() < 1500, "took {took:?}");
     }
 }

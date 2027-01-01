@@ -670,3 +670,34 @@ async fn the_tree_carries_the_nested_type_a_field_holds_and_only_that_one() {
     assert!(by("Pair.id").get("refs").is_none(), "{}", by("Pair.id"));
     assert!(by("Pair").get("refs").is_none());
 }
+
+#[tokio::test]
+async fn a_nested_type_named_with_a_hyphen_keeps_its_reference_in_the_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("usage.jsonl"),
+        "{\"id\": 1, \"claude-fable-5-1\": {\"tokens\": 3}}\n{\"id\": 2, \"claude-fable-5-1\": {\"tokens\": 4}}\n",
+    )
+    .unwrap();
+    let s = spawn(dir.path());
+    let tree: serde_json::Value = get(&s, "/tree").await.json().await.unwrap();
+    let file = tree
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == "usage.jsonl")
+        .expect("the record file in the tree");
+    let syms = file["symbols"].as_array().unwrap();
+    let field = syms
+        .iter()
+        .find(|s| {
+            s["kind"] == "field" && s["name"].as_str().unwrap().ends_with(".claude-fable-5-1")
+        })
+        .unwrap_or_else(|| panic!("no field for the hyphenated key: {syms:?}"));
+    let nested = field["signature"].as_str().unwrap();
+    assert!(
+        nested.contains('-'),
+        "the nested type keeps the hyphen: {nested}"
+    );
+    assert_eq!(field["refs"], serde_json::json!([nested]));
+}

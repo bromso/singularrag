@@ -34,7 +34,7 @@ A record file is a `.json` file whose top-level value is a non-empty array of ob
 - A type spans its first record. A field sits on the first line that has its key, found from the JSON itself; quickertype reports no positions.
 - An object holding arrays is inferred one array at a time. Given the whole object, quickertype merges two arrays of the same shape into one definition.
 - Refs match by name, so code that references a type or class called `User` is linked to an inferred `User`. On top of that, a code file with a string literal that names a record file's path gets a ref to that file's top-level types. A bare file name is not enough.
-- Sample values are not stored. A field whose key contains `password`, `token`, `secret` or `key` never shows enum values.
+- Sample values are not stored, with one exception: a string field that quickertype judges an enum (repeated values over enough records) shows its values, sorted. A field whose key contains `password`, `token`, `secret` or `key` never does.
 - At most 50 types per file and 200 fields per type. What does not fit is dropped without a record.
 - A failed inference leaves the file indexed without types. It is not recorded.
 - The document limits apply first: a JSON file over 256 KiB, or averaging over 500 bytes a line, is skipped whole and gets no types.

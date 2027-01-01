@@ -145,6 +145,8 @@ struct Known {
     /// The `vocab_hash` of the table-name vocabulary this file was last indexed under
     /// (spec §3); `None` for a skipped file or one indexed before this column existed.
     vocab: Option<String>,
+    /// True when the file was skipped as `unsupported-language`: a later build may read it.
+    unsupported: bool,
 }
 
 /// What `index_file` did with one changed file.
@@ -164,10 +166,9 @@ impl<'a> Indexer<'a> {
     }
 
     fn known_files(&self) -> Result<HashMap<String, Known>> {
-        let mut stmt = self
-            .store
-            .conn()
-            .prepare("SELECT id, path, mtime_ms, size, content_hash, vocab FROM files")?;
+        let mut stmt = self.store.conn().prepare(
+            "SELECT id, path, mtime_ms, size, content_hash, vocab, skipped_reason FROM files",
+        )?;
         let rows = stmt.query_map([], |r| {
             Ok((
                 r.get::<_, String>(1)?,
@@ -177,6 +178,8 @@ impl<'a> Indexer<'a> {
                     size: r.get::<_, i64>(3)? as u64,
                     content_hash: r.get(4)?,
                     vocab: r.get(5)?,
+                    unsupported: r.get::<_, Option<String>>(6)?.as_deref()
+                        == Some("unsupported-language"),
                 },
             ))
         })?;
@@ -321,7 +324,12 @@ impl<'a> Indexer<'a> {
         let stamp: &str = if record { &own } else { hash };
         let force = (record || is_code_path(&e.rel_path))
             && prior.is_some_and(|p| p.content_hash.is_some() && p.vocab.as_deref() != Some(stamp));
-        if !force && !Self::changed(known, e) {
+        // A file an older build skipped for want of a parser is read once this build has
+        // one, though it did not change. It then has a language or another skip reason,
+        // so this never fires twice for one file.
+        let readable_now =
+            prior.is_some_and(|p| p.unsupported) && Language::from_path(&e.rel_path).is_some();
+        if !force && !readable_now && !Self::changed(known, e) {
             stats.unchanged += 1;
             return Ok(());
         }
@@ -1657,5 +1665,48 @@ mod tests {
         let mut p = PathVocab::new();
         p.insert("a/b.json".into(), vec!["B".into()]);
         assert_ne!(code_stamp(&v, &p), vocab_hash(&v));
+    }
+
+    #[test]
+    fn a_file_an_older_build_could_not_read_is_indexed_once_this_build_can() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("logs")).unwrap();
+        std::fs::write(
+            dir.path().join("logs/events.jsonl"),
+            "{\"kind\": \"a\"}\n{\"kind\": \"b\"}\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("notes.xyz"), "no parser for this\n").unwrap();
+        let store = index_dir(dir.path());
+        refresh(&store, dir.path());
+        // What a build without JSON Lines left behind: a skip row, file unchanged since.
+        store
+            .conn()
+            .execute_batch(
+                "DELETE FROM symbols_fts WHERE rowid IN (SELECT s.id FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.path = 'logs/events.jsonl');
+                 DELETE FROM sections_fts WHERE rowid IN (SELECT s.id FROM symbols s JOIN files f ON f.id = s.file_id WHERE f.path = 'logs/events.jsonl');
+                 DELETE FROM refs WHERE file_id IN (SELECT id FROM files WHERE path = 'logs/events.jsonl');
+                 DELETE FROM symbols WHERE file_id IN (SELECT id FROM files WHERE path = 'logs/events.jsonl');
+                 UPDATE files SET lang = NULL, content_hash = NULL, vocab = NULL,
+                     skipped_reason = 'unsupported-language' WHERE path = 'logs/events.jsonl';",
+            )
+            .unwrap();
+        let stats = refresh(&store, dir.path());
+        assert_eq!(stats.indexed, 1, "{stats:?}");
+        let kinds: Vec<String> = store
+            .conn()
+            .prepare(
+                "SELECT s.kind FROM symbols s JOIN files f ON f.id = s.file_id
+                 WHERE f.path = 'logs/events.jsonl' ORDER BY s.id",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert!(kinds.contains(&"type".to_string()), "{kinds:?}");
+        // and nothing is read again after that: the still-unsupported file stays skipped
+        let again = refresh(&store, dir.path());
+        assert_eq!((again.indexed, again.skipped), (0, 0), "{again:?}");
     }
 }
