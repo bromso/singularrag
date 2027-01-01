@@ -94,3 +94,30 @@ id = "R12"
 kind = "change"
 patch = "patches/repo-map-freshness-header.patch"
 gold = ["crates/singularrag-core/src/map.rs::freshness_header"]
+
+# Inferred types (docs/plans/2027-01-01-inferred-types-design.md §4): the five JSON Lines
+# fixtures of the bench crate are this corpus's record files. Written before they were run.
+
+[[walk]]
+id = "R13"
+kind = "locate"
+query = "what does a permission denial look like in a recorded agent session"
+gold = ["crates/singularrag-bench/tests/fixtures/denied.jsonl::DeniedElement.PermissionDenial"]
+
+[[walk]]
+id = "R14"
+kind = "locate"
+query = "which fields does a recorded session that ended without an answer carry"
+gold = ["crates/singularrag-bench/tests/fixtures/no_answer.jsonl::NoAnswerElement"]
+
+[[walk]]
+id = "R15"
+kind = "connection"
+from = "crates/singularrag-bench/tests/fixtures/success.jsonl::SuccessElement"
+gold = ["crates/singularrag-bench/src/stream.rs::success_stream_yields_model_servers_tool_counts_and_result"]
+
+[[walk]]
+id = "R16"
+kind = "change"
+patch = "patches/repo-records-no-answer.patch"
+gold = ["crates/singularrag-bench/tests/fixtures/no_answer.jsonl::NoAnswerElement"]

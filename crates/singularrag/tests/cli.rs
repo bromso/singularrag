@@ -940,12 +940,13 @@ fn the_corpus_walk_files_parse() {
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../e", "val"));
     // (file, locate, process, connection, change)
     for (name, kinds) in [
-        ("walks-repo.toml", [3, 3, 3, 3]),
+        // the twelve first walks plus R13 to R16 over the record files (inferred types)
+        ("walks-repo.toml", [5, 3, 4, 4]),
         ("walks-handbook.toml", [4, 4, 4, 0]),
         ("walks-hono.toml", [4, 0, 4, 4]),
     ] {
         let f = load_walks(&dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(f.walk.len(), 12, "{name}");
+        assert_eq!(f.walk.len(), kinds.iter().sum::<usize>(), "{name}");
         let count = |k: WalkKind| f.walk.iter().filter(|w| w.kind == k).count();
         let got = [
             count(WalkKind::Locate),

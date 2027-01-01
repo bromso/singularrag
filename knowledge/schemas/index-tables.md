@@ -22,11 +22,11 @@ Each table is listed with all its columns, key columns in parentheses.
 Key value and files:
 
 - `meta` (`key`): `value`. A small key-value table. The store writes the two versions and the embedding model and dimension there; the indexer, the knowledge layer and the engine keep their own state in it.
-- `files` (`id`; unique `path`): `lang`, `content_hash`, `mtime_ms`, `size`, `indexed_at_ms`, `skipped_reason` and `vocab`, the [vocabulary stamp](../decisions/per-file-vocabulary-stamp.md) the file was indexed under.
+- `files` (`id`; unique `path`): `lang`, `content_hash`, `mtime_ms`, `size`, `indexed_at_ms`, `skipped_reason` and `vocab`, the [vocabulary stamp](../decisions/per-file-vocabulary-stamp.md) the file was indexed under; for a JSON file it holds the inference rule's version.
 
 The code and text graph:
 
-- `symbols` (`id`; `file_id`): `name`, `kind`, `line_start`, `line_end`, `signature`.
+- `symbols` (`id`; `file_id`): `name`, `kind`, `line_start`, `line_end`, `signature`. Kinds include `table` and `column` from schemas, and `type` and `field` inferred from record files.
 - `refs` (`id`; `file_id`): a mentioned `name` and its `line`.
 - `symbols_fts` (`rowid` = symbol id): full text over `name`, `name_tokens`, `signature` and `path`.
 - `sections_fts` (`rowid` = symbol id): full text over `content`; `path` and `name` are stored unindexed.
@@ -87,3 +87,4 @@ Which code writes which column is on the page of the component that does it, whe
 - [Step](../terms/step.md): a row of `steps`
 - [Tables as symbols](../decisions/tables-as-symbols.md): the `table` and `column` kinds
 - [Per-file vocabulary stamp](../decisions/per-file-vocabulary-stamp.md): `files.vocab`
+- [Inferred types as symbols](../decisions/inferred-types-as-symbols.md): the `type` and `field` kinds

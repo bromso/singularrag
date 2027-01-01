@@ -189,8 +189,9 @@ pub fn extract(lang: Language, source: &str, stem: &str) -> Result<DocExtract> {
         Language::Css => css(source, stem),
         Language::Json => json(source, stem),
         Language::JsonLines => {
+            // Records are data: the document names its format and stores no line of it.
             let mut d = DocExtract::default();
-            d.tags.push(document_tag(stem, source));
+            d.tags.push(config_document_tag(stem, source, lang));
             d.tags.extend(crate::infer::tags(source, stem, true));
             Ok(d)
         }
@@ -1176,5 +1177,24 @@ mod tests {
             .tags
             .iter()
             .all(|t| t.kind == "document" || t.kind == "key"));
+    }
+
+    #[test]
+    fn a_json_lines_document_names_its_format_and_stores_no_value() {
+        let d = extract(
+            Language::JsonLines,
+            "{\"email\": \"ada@example.com\", \"plan\": \"pro\"}\n{\"email\": \"bo@example.com\", \"plan\": \"free\"}\n",
+            "signups",
+        )
+        .unwrap();
+        let doc = d.tags.iter().find(|t| t.kind == "document").unwrap();
+        assert_eq!(doc.signature, "jsonl");
+        for t in &d.tags {
+            assert!(
+                !t.signature.contains("ada@example.com") && !t.name.contains("ada@example.com"),
+                "a sample value reached the index: {t:?}"
+            );
+        }
+        assert!(d.bodies.is_empty(), "no full text of the records is stored");
     }
 }

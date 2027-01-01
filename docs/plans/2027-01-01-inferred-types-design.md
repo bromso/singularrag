@@ -1,6 +1,6 @@
 # Inferred types from record files: design
 
-Date: 2027-01-01. Branch: `infer-v0`. Status: approved in conversation, section by section.
+Date: 2027-01-01. Branch: `infer-v0`. Status: approved in conversation, section by section; sections 1 to 5 rewritten after the build to say what was built (see "Amendments").
 
 ## Purpose
 
@@ -29,7 +29,7 @@ Not checked: Postman input, large files, and the crate built inside this workspa
 | what quickertype is used for | inferring shapes of record-like JSON; nothing else |
 | which files | files that look like records, by a rule on content |
 | combining files | one set of types per file, named by the file |
-| code links | by the sample file's path only |
+| code links | by name, as every symbol, plus the sample file's path |
 | judged on | a fixture, plus a survey of the pinned corpora |
 | approach | quickertype to JSON Schema to symbols |
 
@@ -47,11 +47,11 @@ Rejected approaches: rendering TypeScript and indexing it as a file that is not 
 
 A single top-level object with no array of objects is not a record file. This keeps `package.json`, `tsconfig.json` and translation files out. The survey (section 4) counts such files, so the rule can be revisited with evidence.
 
-**Never inferred:** files the indexer already skips (lockfiles, secret files, ignored paths), and files over 8 MB.
+**Never inferred:** files the indexer already skips: lockfiles, secret files, ignored paths, documents over 256 KB, and documents averaging over 500 bytes a line (so a one-line JSON array gets no types).
 
-**Where it runs:** in the indexer, in the pass that reads the file. A new module `crates/singularrag-core/src/infer.rs` is the only place that names the crate. Its interface takes the file's text, whether it is JSON Lines, and the file stem, and returns a list of types, each with its fields. Nothing else sees quickertype's API.
+**Where it runs:** in the document extractor, when the indexer reads the file. JSON files are read in the first pass, with the schema files. A new module `crates/singularrag-core/src/infer.rs` is the only place that names the crate. Its interface takes the file's text, whether it is JSON Lines, and the file stem, and returns a list of types, each with its fields. Nothing else sees quickertype's API.
 
-**Re-indexing:** the rule has a version, `INFER_RULE`, that is part of the per-file stamp for JSON files, as `MENTION_RULE` is for code. Changing the rule or the crate version re-reads JSON files once. An index with no JSON files re-reads nothing.
+**Re-indexing:** the rule has a version, `INFER_RULE`. It is a JSON file's whole stamp, and part of a code file's stamp only when the corpus has record files. Changing the rule or the crate version re-reads JSON files once; an existing index re-reads its JSON files once on upgrade. An index with no JSON files re-reads nothing, and one with no record files re-reads no code.
 
 **The dependency:** `quickertype-core = { version = "=0.3.0", default-features = false }`. The workspace `rust-version` moves to 1.88, and `rust-toolchain.toml` is checked to satisfy it.
 
@@ -62,29 +62,29 @@ A single top-level object with no array of objects is not a record file. This ke
 **Type names**
 
 - The top-level type is the file stem, singular and in upper camel case: `users.json` gives `User`, `order-items.jsonl` gives `OrderItem`.
-- For an object holding arrays, each array gives a type named by its key: `seed.json` with `users` and `teams` gives `User` and `Team`.
+- For an object holding arrays, each array gives a type named by its key: `seed.json` with `users` and `teams` gives `User` and `Team`. Each array is inferred on its own, because quickertype merges two arrays of the same shape into one definition.
 - A nested type is qualified by its parent: `User.Owner`. Two files may both give a `User`; they are told apart by path.
 
 **Fields:** named `Type.field`, with the inferred type as the signature in short form: `string`, `integer`, `number`, `boolean`, `date-time`, `User.Owner`, `string[]`. A `?` marks a field not every record has; `| null` marks one that is null in some records. A detected enum is shown as its values, cut at the existing signature length limit.
 
 **Lines**
 
-- A type points at the line where its first record starts.
+- A type spans its first record, so a change inside that record is attributed to the type.
 - A field points at the first occurrence of its key among that type's records, found from the JSON syntax tree the indexer already builds, not from quickertype.
 - In JSON Lines, a field points at the first line that has the key.
 
-**Key symbols:** a record file drops its dotted-path key symbols (`0.email`, `1.email`), which the types replace. Every other JSON file keeps them unchanged.
+**Key symbols:** unchanged. A top-level array never had key symbols; an object holding arrays keeps its own.
 
-**Limits:** at most 200 fields per type and 50 types per file. What does not fit is dropped, and the count is recorded with the skip reasons the indexer reports.
+**Limits:** at most 200 fields per type and 50 types per file. What does not fit is dropped and not recorded.
 
 ## 3. Links, UI and serving
 
-**Code links, by path only.** A ref goes from a code file to a sample's top-level types when the code:
+**Code links.** Refs match symbols by name, so code that references a type or class with an inferred type's name is linked to it, as with every other symbol. On top of that, a ref goes from a code file to a sample's top-level types when a string literal in the code (an import's source is one):
 
-- imports or requires the JSON file, resolved as relative imports already are; or
-- holds a string literal that ends with the file's path from the corpus root, or with its last two path segments. A bare file name is not enough.
+- starts with `./` or `../` and, resolved against the code file's folder, is the record file's path; or
+- is the file's path from the corpus root, or ends with `/` and its last two path segments, or is those two segments. A bare file name is not enough, and a record file at the root links only through a relative string.
 
-No links by field name or by type name.
+No links by field name.
 
 **Inside a file:** a field holding a nested type has a ref to that type, as a foreign key links two tables.
 
@@ -95,7 +95,8 @@ No links by field name or by type name.
 - No new route. A type's detail panel lists its fields and signatures, reusing the Columns list built for tables, under the heading "Fields".
 - A field holding a nested type is a button that opens that type.
 - Inferred types and fields carry the text badge "inferred".
-- On the map, inferred types join the schema language group.
+- The map is unchanged: it groups by file language.
+- The tree served to the UI carries, for a field, the nested type its signature names.
 
 **Agent tools:** unchanged.
 
@@ -107,10 +108,10 @@ No links by field name or by type name.
 - `data/seed.json`: an object holding two arrays.
 - `logs/events.jsonl`.
 - `package.json` and a translations file, which must give no types.
-- Two code files: one imports `users.json`, one names `data/seed.json` in a string.
+- Two code files: one names `fixtures/invoices.json` in a string inside a function, one imports `data/seed.json`.
 - One document that names a type in prose.
 
-**Four walks, one per kind:** locate a type; locate a field; a connection walk from the importing code file to the type; a change walk on a copy of the fixture that adds a field and expects it after a re-index.
+**Four walks, one per kind:** locate a type; locate a field; a connection walk from the type to the function that names the file; a change walk on a copy of the fixture that adds a field and expects it after a re-index.
 
 **Survey:** a read-only count over the pinned corpora (umami at ec0ff50, hono, this repository): JSON files, files passing the record rule, single-object files, and the types and fields they would give. It is written to the eval record.
 
@@ -132,9 +133,10 @@ A personal or private corpus is never used, and no change walk runs against the 
 | condition | result |
 |---|---|
 | not valid JSON | as today: no symbols, a skip reason |
-| quickertype returns an error | no inferred types, skip reason "inference failed", key symbols kept |
+| quickertype returns an error | no inferred types; the file is indexed as before; nothing is recorded |
 | the JSON Schema has a shape `infer.rs` does not understand | the same |
-| over 8 MB, or over the type and field limits | skipped or cut, count recorded |
+| over the document limits | skipped whole, as before |
+| over the type and field limits | cut, not recorded |
 | a JSON Lines line that is not an object | not a record file |
 
 A test feeds malformed input through `infer.rs` to confirm it returns an error and does not panic.
@@ -161,18 +163,28 @@ Postman collections, JSON Schema files, GraphQL, YAML or CSV records, single-obj
 
 **Knowledge bundle:** a new decision concept for inferred types as symbols, updates to the indexer and index-tables concepts, and a log line, all as drafts.
 
-## Amendments found while writing the plan
+## Amendments
 
-Reading the indexer changed five things. The plan follows these; the sections above are rewritten to match in the plan's last task.
+The sections above say what was built. They differ from what was first approved in these ways, all found by reading the indexer or by building:
 
-- **Size:** JSON over 256 KB is already skipped as too large, and a file averaging over 500 bytes a line as minified. Those limits stay; the 8 MB limit is dropped.
-- **Key symbols:** a top-level array has only a document symbol today, so there is nothing to drop. Record files gain types and lose nothing.
-- **Recording failures:** a file is indexed or skipped with one reason. A failed inference, or fields over the limits, is not recorded anywhere.
-- **Links:** refs match symbols by name. Type names stay plain, so code that references a type or class with the same name is linked as well as code that names the file's path. Decided with the owner on 2027-01-01.
-- **Imports:** the indexer resolves none. The path rule reads string literals, which an import's source is; a relative string is resolved against the code file's folder.
+- **Size:** the existing document limits apply (256 KB, 500 bytes a line); the 8 MB limit was dropped.
+- **Key symbols:** nothing is dropped; record files had none to drop.
+- **Recording failures:** there is nowhere to record them.
+- **Links:** refs match by name, so name links cannot be switched off for a plainly named type. Plain names were kept, decided with the owner on 2027-01-01.
+- **Imports:** the indexer resolves none; the path rule reads string literals.
+- **Same-shaped arrays:** each array of an object is inferred on its own.
+- **The served tree:** the server now attaches a field's nested type, as it does a column's foreign key.
 
-## Open points
+## Open points, answered by the build
 
-- Whether the existing JSON syntax tree gives key lines cheaply for large arrays, or needs its own pass.
-- How much the release binary grows inside this workspace; the 8 MB figure is from a standalone program.
-- Whether quickertype's naming for nested types can be steered, or `infer.rs` renames definitions after the fact.
+- Key lines come from a pass over the existing JSON syntax tree; no second parser was needed.
+- The release binary grows from 17.3 MB to 23.6 MB.
+- quickertype's nested names cannot be steered; `infer.rs` qualifies each definition by its parent.
+
+## What the survey found
+
+The numbers are in the eval README, "Inferred types: survey of the pinned corpora". Three findings bear on this design:
+
+- The record rule admits settings files: eight of hono's nine record files are `tsconfig.json` files with a `references` array.
+- The path rule links nothing on the one real corpus with record files, because its tests name fixtures by bare file name.
+- One tier-one docs question lost a gold because five JSON Lines files are now indexed at all; the same drop reproduces on `main` by adding five small documents.

@@ -11,6 +11,8 @@ sources:
     title: Lockfile and document skip reasons
   - resource: crates/singularrag-core/src/engine.rs
     title: The advisory lock around a refresh
+  - resource: crates/singularrag-core/src/infer.rs
+    title: The inference rule's version and path mentions
 ---
 The indexer turns the files of a workspace into rows of the store. A refresh compares each file's modification time and size with its `files` row. It parses a file whose content changed, or a code file whose vocabulary stamp is old, and replaces that file's symbols, refs, full-text rows and queued sections.
 
@@ -44,10 +46,10 @@ Decide which files are indexed, skipped, re-indexed or removed, and write the re
 - A skipped file has a `files` row with a `skipped_reason` and no symbols. The reasons are `denylisted`, `outside-root`, `too-large` (over `MAX_FILE_BYTES`, 1 MiB, or for a document over `DOC_MAX_BYTES`, 256 KiB), `lockfile`, `unsupported-language`, `binary`, `not-utf8`, `minified` (documents only), `secret-like content`, `parse-error` and `unreadable`.
 - The secret check runs before any parser and skips the whole file, so no part of a secret-like file reaches a table.
 - An `Error::Io` or `Error::Tags` while indexing one file becomes a skip row for that file. Any other error fails the refresh, and so does an error from the walk itself. Hazard: one directory that cannot be read fails every refresh of the workspace, and with it the calls that refresh first, where one unreadable file is only skipped.
-- Schema files among the walked entries are processed before all other entries, because the table vocabulary that code is read against comes from them.
+- Schema files and JSON files (`.json`, `.jsonl`, `.ndjson`) among the walked entries are processed before all other entries, because the table vocabulary and the record-file paths that code is read against come from them.
 - Vanished and newly ignored files are removed after the schema files and before the vocabulary is loaded, so a removed schema file's aliases do not reach the code pass.
-- An indexed file is stamped in `files.vocab`: a schema file with the hash of the empty vocabulary, code and documents with the hash of the loaded one. A skipped file has no stamp.
-- A code file that was indexed and whose stamp differs from the current hash is re-indexed even when its content is unchanged, and only until the stamp matches. Documents, schema files and skipped files are never forced.
+- An indexed file is stamped in `files.vocab`: a schema file with the hash of the empty vocabulary, a JSON file with `infer:` and the inference rule's version, code and other documents with the code stamp. The code stamp is the hash of the loaded vocabulary, extended with the record files' paths, their type names and the inference rule only when the corpus has record files. A skipped file has no stamp.
+- A code file or a JSON file that was indexed and whose stamp differs from its current one is re-indexed even when its content is unchanged, and only until the stamp matches. Other documents, schema files and skipped files are never forced.
 - A file whose content hash is unchanged, and that is not forced, gets only its `mtime_ms` and `size` updated. Its symbols and knowledge rows survive.
 - The rows of one file are written in one transaction. The deadline is checked before a file is started, so a changed file is either fully written or counted in `remaining`.
 - A cut-off run still writes `index_version` and `indexed_at_ms`.
@@ -70,3 +72,4 @@ Decide which files are indexed, skipped, re-indexed or removed, and write the re
 - [Section](../terms/section.md): what gets queued
 - [Tables as symbols](../decisions/tables-as-symbols.md): why schemas are indexed this way
 - [Per-file vocabulary stamp](../decisions/per-file-vocabulary-stamp.md): why unchanged code is read again
+- [Inferred types as symbols](../decisions/inferred-types-as-symbols.md): what a JSON file's stamp and the record paths are for

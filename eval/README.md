@@ -419,7 +419,7 @@ The gate (spec §5): per release, no walk that passed still fails. The baseline 
 
 Three corpus checkouts, each a clean git toplevel with `.singularrag/` in `.git/info/exclude`. Paths are relative to the repository root of the main checkout (a worktree needs absolute paths); the walk files' header comments use the same form:
 
-- `walks-repo.toml`: `../singularrag-pinned` at `0c2ed54` (the `5ec066b` tree plus `docs/voyage.md` and `docs/handbook.md`, the real-model extraction from "First real-model run" above); 3 locate, 3 process, 3 connection, 3 change (`patches/repo-*.patch`).
+- `walks-repo.toml`: `../singularrag-pinned` at `0c2ed54` (the `5ec066b` tree plus `docs/voyage.md` and `docs/handbook.md`, the real-model extraction from "First real-model run" above); 3 locate, 3 process, 3 connection, 3 change (`patches/repo-*.patch`). Since 2027-01-01 also R13 to R16 over its record files (2 locate, 1 connection, 1 change).
 - `walks-handbook.toml`: `../handbook-corpus` at `7cf88f9` (the GitLab handbook `people-group` directory, extracted: 3,006 entities, 1,052 processes); 4 locate, 4 process, 4 connection.
 - `walks-hono.toml`: `../hono` at `098e119`, indexed, no extraction; 4 locate, 4 connection (symbol starts), 4 change (`patches/hono-*.patch`).
 - `walks-umami.toml`: `~/Sites/umami-corpus` at `ec0ff50`, indexed, not extracted; 4 locate, 4 connection (symbol starts), 4 change (`patches/umami-*.patch`); schema sources (Prisma, SQL DDL) as `table`/`column` symbols, schema spec `docs/superpowers/specs/2026-10-15-singularrag-schema-design.md`.
@@ -581,6 +581,57 @@ A keyword anywhere in the string was not enough (`'Website ID from list_websites
 `walks-umami.toml` after the change: 12/12 at 2048 and 4096, seeds on and off, every kind 4/4, as before. The other three walk files were not re-run: their corpora have no schema file, the vocabulary is empty, and an empty vocabulary's stamp does not change (a unit test pins this), so their refs are untouched. Given up on purpose: reading a related row off a result (`row.website`, `auth.user`), and a string that names a table only as a column qualifier (`getDateSQL('event_data.created_at', …)`); on umami one file, `src/lib/prisma.test.ts`, has only that.
 
 **Index time.** `rm -rf ~/Sites/umami-corpus/.singularrag/index.db*` then `time singularrag --repo ~/Sites/umami-corpus index` on a release build of schema-v0 after the final fix wave, once: **6.8 s wall** (4.87 s user, 0.75 s system; scanned 2,026, indexed 1,650, skipped 376). With a non-empty vocabulary every code file is parsed twice, once by the tagger and once more by the table-mention pass (`schema::table_mentions` builds its own tree-sitter tree).
+
+### Inferred types: survey of the pinned corpora, 2027-01-01 (infer-v0)
+
+Record-like JSON and JSON Lines files get `type` and `field` symbols (spec `docs/plans/2027-01-01-inferred-types-design.md`). Each corpus was copied to a scratch folder and indexed there with this branch's release binary; the working checkouts were not touched.
+
+| corpus | JSON and JSON Lines files indexed | skipped | record files | types | fields | single-object JSON, left out by the rule | refs from other files to a type's name |
+|---|---:|---|---:|---:|---:|---:|---:|
+| umami `ec0ff50` | 176 | `too-large` 1 | 0 | 0 | 0 | 176 | 0 |
+| hono `098e119` | 33 | `lockfile` 1 | 9 | 10 | 25 | 24 | 2 |
+| handbook `7cf88f9` | 0 | | 0 | 0 | 0 | 0 | 0 |
+| repo `0c2ed54` | 11 | `minified` 1 | 5 | 34 | 193 | 6 | 0 |
+
+What the survey shows:
+
+- **The record rule lets settings files in.** Eight of hono's nine record files are `tsconfig.json` files: `"references": [{ "path": … }]` is an array of objects, so each gets a type `Reference` with one field `path`. Only `src/middleware/jwk/keys.test.json` (2 types, 17 fields) is data. The rule "an object with at least one value that is an array of objects" does not tell a settings file from an export.
+- **The path rule links nothing on the repo corpus.** Its record files are the bench crate's five JSON Lines fixtures, and the tests name them by bare file name (`fixture("success.jsonl")`, `fixtures().join("denied.jsonl")`), which the rule refuses on purpose.
+- **The document limits hide the largest sample.** `smoke.jsonl` (77 KB, long lines) is skipped as `minified` and gets no types.
+- **Names come from file stems.** `success.jsonl` gives `SuccessElement`, `max_turns.jsonl` gives `MaxTurn`; a key that is a model id becomes a type name (`SuccessElement.ModelUsage.ClaudeFable5-1`).
+- umami and the handbook have no record files, so nothing changes there.
+
+**Walks on a real corpus.** The repo corpus has five record files, so `walks-repo.toml` gained four walks (R13 to R16), written before they were run. At 4096, seeds on and off alike:
+
+| walk | kind | result |
+|---|---|---|
+| R13 | locate | passes |
+| R14 | locate | fails: `gold not served at 4096` |
+| R15 | connection | fails: the test that reads the fixture is not within 2 hops of `SuccessElement`, because the code names the file by bare name |
+| R16 | change | passes: editing the first record lists `NoAnswerElement` |
+
+2 of 4. The two failures are leads, not fixed: R15 is the path rule's strictness, R14 is ranking.
+
+**The gate.** Every existing walk file and the tier-one sets at 4096, `main` (`48f2b96`) against this branch, each on its own scratch copy:
+
+| | main, seeds on | branch, seeds on | main, seeds off | branch, seeds off |
+|---|---|---|---|---|
+| `walks-umami.toml` N/12 | 12/12 | 12/12 | 12/12 | 12/12 |
+| `walks-hono.toml` N/12 | 8/12 | 8/12 | 8/12 | 8/12 |
+| `walks-handbook.toml` N/12 | 12/12 | 12/12 | 11/12 | 11/12 |
+| `walks-repo.toml`, the twelve earlier walks | 10/12 | 10/12 | 10/12 | 10/12 |
+
+| tier one at 4096 | main | branch |
+|---|---|---|
+| hono, `questions.toml` | 0.771 | 0.771 |
+| repo, `questions-prose.toml` (16 questions) | 1.000 | 1.000 |
+| repo, `questions-docs.toml` | 0.736 | **0.694** |
+
+No walk moved. One tier-one question moved: D6 lost its second gold, `crates/singularrag/src/hook.rs::run` (1.00 to 0.50). The cause is not the inferred symbols: removing them, and the refs to them, from the branch's index leaves D6 at 0.50. It is that five files `main` skips as `unsupported-language` are now indexed. The same drop reproduces on `main` with the old binary by adding five one-word `.txt` files to that fixtures folder, with names nothing refers to: 0.736 to 0.694, D6 to 0.50. That gold sits at the edge of the budget and moves when the corpus gains files. It is recorded here as a lead and not fixed.
+
+The gate also found a defect, fixed on the branch: a JSON Lines file's document symbol carried the file's raw first line as its signature, which stored a sample value. It now carries the format name, as JSON files do.
+
+**Binary.** `cargo build -p singularrag --release --locked`: 17.3 MB on `main`, 23.6 MB on this branch.
 
 ## Tier two
 
