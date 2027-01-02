@@ -32,6 +32,86 @@ pub struct DocExtract {
     pub bodies: Vec<(usize, String)>,
     /// `(name, 1-based line)`.
     pub mentions: Vec<(String, u32)>,
+    /// For each `section`, `document` and `element` tag of a Markdown, HTML or text
+    /// file: the source it owns. Unlike a body, this is the source itself, unblanked.
+    pub owns: Vec<Own>,
+}
+
+/// The source one tag owns: the byte ranges that belong to it and to no subsection
+/// with a tag of its own, and where those subsections start. Fenced code is inside the
+/// ranges; front matter never is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Own {
+    /// Index into `DocExtract::tags`.
+    pub tag: usize,
+    pub ranges: Vec<(usize, usize)>,
+    pub children: Vec<usize>,
+}
+
+/// A Markdown file's front matter: it opens the file, after an optional byte-order
+/// mark, with a `---` or `+++` line and runs through the next line that repeats the
+/// fence, or `...` for YAML.
+pub(crate) fn front_matter_range(source: &str) -> Option<(usize, usize)> {
+    let body = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let skip = source.len() - body.len();
+    let first_end = body.find('\n')? + 1;
+    let fence = body[..first_end].trim_end();
+    if fence != "---" && fence != "+++" {
+        return None;
+    }
+    let mut at = first_end;
+    while at < body.len() {
+        let end = body[at..].find('\n').map_or(body.len(), |i| at + i + 1);
+        let line = body[at..end].trim_end();
+        if line == fence || (fence == "---" && line == "...") {
+            return Some((0, skip + end));
+        }
+        at = end;
+    }
+    None
+}
+
+/// `span` minus `kids` and `skip`, in order, without the pieces that hold only
+/// whitespace. `kids` are the subsections with a tag of their own; one that starts
+/// inside an earlier one belongs to that one and is not listed as a child here.
+/// `skip` is cut without being a child (front matter).
+fn own_of(
+    tag: usize,
+    source: &str,
+    span: (usize, usize),
+    kids: &[(usize, usize)],
+    skip: &[(usize, usize)],
+) -> Own {
+    let (start, end) = (span.0, span.1.min(source.len()));
+    let mut cuts: Vec<(usize, usize, bool)> = kids
+        .iter()
+        .map(|&(s, e)| (s, e, true))
+        .chain(skip.iter().map(|&(s, e)| (s, e, false)))
+        .map(|(s, e, kid)| (s.clamp(start, end), e.clamp(start, end), kid))
+        .filter(|&(s, e, _)| e > s)
+        .collect();
+    cuts.sort();
+    let mut ranges = Vec::new();
+    let mut children = Vec::new();
+    let mut at = start;
+    for &(s, e, kid) in &cuts {
+        if s > at {
+            ranges.push((at, s));
+        }
+        if kid && s >= at {
+            children.push(s);
+        }
+        at = at.max(e);
+    }
+    if end > at {
+        ranges.push((at, end));
+    }
+    ranges.retain(|&(s, e)| !source[s..e].trim().is_empty());
+    Own {
+        tag,
+        ranges,
+        children,
+    }
 }
 
 pub fn is_lockfile(basename: &str) -> bool {
@@ -201,6 +281,7 @@ pub fn extract(lang: Language, source: &str, stem: &str) -> Result<DocExtract> {
             let mut d = DocExtract::default();
             d.tags.push(document_tag(stem, source));
             d.bodies.push((0, source.to_string()));
+            d.owns.push(own_of(0, source, (0, source.len()), &[], &[]));
             mentions_in(source, 0, source, &mut d.mentions);
             Ok(d)
         }
@@ -258,10 +339,28 @@ fn markdown(source: &str, stem: &str) -> Result<DocExtract> {
     // The document body is the whole prose minus fences; sections get their own bodies
     // below and the document row keeps only what no section owns (the preamble).
     let mut own_sections: Vec<(usize, usize)> = Vec::new();
-    walk_sections(tree.root_node(), source, &fences, &mut d, &mut own_sections);
+    let mut doc_kids: Vec<(usize, usize)> = Vec::new();
+    walk_sections(
+        tree.root_node(),
+        source,
+        &fences,
+        &mut d,
+        &mut own_sections,
+        &mut doc_kids,
+    );
     let mut cuts = fences.clone();
     cuts.extend(own_sections.iter().copied());
     d.bodies.insert(0, (0, blank(source, 0, &cuts)));
+    // The parser misses front matter closed with `...` or opened after a byte-order
+    // mark. Bodies keep the parser's view (their hashes key the caches); what a reader
+    // is shown leaves out both.
+    let mut own_front = front.clone();
+    own_front.extend(front_matter_range(source));
+    // What the document itself owns: the preamble, minus front matter and sections.
+    d.owns.insert(
+        0,
+        own_of(0, source, (0, source.len()), &doc_kids, &own_front),
+    );
     let prose = blank(source, 0, &fences);
     mentions_in(&prose, 0, source, &mut d.mentions);
     Ok(d)
@@ -328,6 +427,10 @@ fn walk_sections(
     fences: &[(usize, usize)],
     d: &mut DocExtract,
     own: &mut Vec<(usize, usize)>,
+    // Each tagged section's own span, for the parent's `Own::children`. Unlike `own`,
+    // which feeds the bodies and must not change, a later setext sibling that the
+    // parser keeps inside a section's node is reported to the level it belongs to.
+    kids_out: &mut Vec<(usize, usize)>,
 ) {
     let mut c = n.walk();
     let kids: Vec<Node> = n.children(&mut c).collect();
@@ -346,9 +449,13 @@ fn walk_sections(
             d.tags
                 .push(tag(&name, "section", source, child.start_byte(), end, sig));
             own.push((child.start_byte(), end));
+            kids_out.push((child.start_byte(), end));
             let mut cuts: Vec<(usize, usize)> = fences.to_vec();
             cuts.push((child.start_byte(), child.end_byte()));
-            cuts.extend(nested_ranges(&kids, i + 1, end, n.end_byte()));
+            let nested = nested_ranges(&kids, i + 1, end, n.end_byte());
+            d.owns
+                .push(own_of(idx, source, (child.start_byte(), end), &nested, &[]));
+            cuts.extend(nested);
             d.bodies.push((
                 idx,
                 blank(&source[child.start_byte()..end], child.start_byte(), &cuts),
@@ -362,7 +469,7 @@ fn walk_sections(
             .child(0)
             .filter(|h| h.kind() == "atx_heading" || h.kind() == "setext_heading");
         let Some(h) = heading else {
-            walk_sections(child, source, fences, d, own);
+            walk_sections(child, source, fences, d, own, kids_out);
             continue;
         };
         let level = heading_level(h);
@@ -390,7 +497,13 @@ fn walk_sections(
         own.push((child.start_byte(), child.end_byte()));
         // Body: this section minus fences minus child sections that get their own tag.
         let mut child_own: Vec<(usize, usize)> = Vec::new();
-        walk_sections(child, source, fences, d, &mut child_own);
+        let mut child_kids: Vec<(usize, usize)> = Vec::new();
+        walk_sections(child, source, fences, d, &mut child_own, &mut child_kids);
+        kids_out.push((child.start_byte(), end));
+        let (inside, after): (Vec<_>, Vec<_>) = child_kids.into_iter().partition(|&(s, _)| s < end);
+        kids_out.extend(after);
+        d.owns
+            .push(own_of(idx, source, (child.start_byte(), end), &inside, &[]));
         let mut cuts: Vec<(usize, usize)> = fences.to_vec();
         cuts.extend(child_own);
         cuts.push((h.start_byte(), h.end_byte()));
@@ -447,6 +560,7 @@ fn html(source: &str, stem: &str) -> Result<DocExtract> {
     let mut body = String::new();
     text_of(tree.root_node(), source, &mut body);
     d.bodies.push((0, body));
+    d.owns.push(own_of(0, source, (0, source.len()), &[], &[]));
     let mut stack = vec![tree.root_node()];
     while let Some(n) = stack.pop() {
         if n.kind() == "element" {
@@ -471,6 +585,13 @@ fn html(source: &str, stem: &str) -> Result<DocExtract> {
                         txt.clone(),
                     ));
                     d.bodies.push((idx, txt.clone()));
+                    d.owns.push(own_of(
+                        idx,
+                        source,
+                        (n.start_byte(), n.end_byte()),
+                        &[],
+                        &[],
+                    ));
                 }
                 if let Some(id) = attr(st, "id", source) {
                     let idx = d.tags.len();
@@ -483,6 +604,13 @@ fn html(source: &str, stem: &str) -> Result<DocExtract> {
                         format!("<{tag_name} id=\"{id}\">"),
                     ));
                     d.bodies.push((idx, txt));
+                    d.owns.push(own_of(
+                        idx,
+                        source,
+                        (n.start_byte(), n.end_byte()),
+                        &[],
+                        &[],
+                    ));
                 }
             }
         }
@@ -1196,5 +1324,152 @@ mod tests {
             );
         }
         assert!(d.bodies.is_empty(), "no full text of the records is stored");
+    }
+
+    /// A document with every shape the section walk handles.
+    const RICH: &str = "---\ntitle: secret-ish\n---\nPreamble with `code`.\n\n# One\n\nIntro of one, å ä ö.\n\n```sh\nrm -rf fenced\n```\n\n## One A\n\nText of one A.\n\n#### Folded\n\nFolded text.\n\n## One B\n\nText of one B.\n\nAfter B, still B.\n\n# Two\n\n## Two A\n\nOnly child text.\n\nSetext\n======\n\nUnder setext.\n\nSub setext\n----------\n\nUnder sub.\n";
+
+    fn bodies_digest(lang: Language, source: &str) -> String {
+        let d = extract(lang, source, "rich").unwrap();
+        let mut h = blake3::Hasher::new();
+        for (i, b) in &d.bodies {
+            h.update(&(*i as u64).to_le_bytes());
+            h.update(b.as_bytes());
+            h.update(&[0]);
+        }
+        h.finalize().to_hex()[..16].to_string()
+    }
+
+    #[test]
+    fn bodies_are_byte_identical_to_before_own_ranges_existed() {
+        // Caches are keyed by body hash: a changed body costs model calls. These digests
+        // were taken on main (97a4c87) before `owns` was added.
+        assert_eq!(bodies_digest(Language::Markdown, RICH), "4de531b3d6a7d7cd");
+        assert_eq!(
+            bodies_digest(Language::Markdown, &RICH.replace('\n', "\r\n")),
+            "1c32572818cb5019"
+        );
+        assert_eq!(
+            bodies_digest(
+                Language::Html,
+                "<html><body><h1>Top</h1><p>a</p><h2 id=\"x\">Sub</h2><p>b</p></body></html>\n"
+            ),
+            "74a92342ab023d49"
+        );
+    }
+
+    fn own_text(d: &DocExtract, source: &str, name: &str) -> String {
+        let i = d.tags.iter().position(|t| t.name == name).unwrap();
+        let o = d.owns.iter().find(|o| o.tag == i).unwrap();
+        o.ranges.iter().map(|&(s, e)| &source[s..e]).collect()
+    }
+
+    fn child_names(d: &DocExtract, source: &str, name: &str) -> Vec<String> {
+        let i = d.tags.iter().position(|t| t.name == name).unwrap();
+        let o = d.owns.iter().find(|o| o.tag == i).unwrap();
+        o.children
+            .iter()
+            .map(|&b| {
+                let line = line_of(source, b);
+                d.tags
+                    .iter()
+                    .find(|t| t.kind == "section" && t.line_start == line)
+                    .map(|t| t.name.clone())
+                    .unwrap_or_else(|| format!("?{line}"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_section_owns_its_heading_intro_and_fences_but_no_subsection() {
+        let d = extract(Language::Markdown, RICH, "rich").unwrap();
+        let one = own_text(&d, RICH, "One");
+        assert!(one.starts_with("# One\n"), "{one:?}");
+        assert!(one.contains("Intro of one, å ä ö."));
+        assert!(
+            one.contains("rm -rf fenced"),
+            "fenced code is the reader's: {one:?}"
+        );
+        assert!(!one.contains("Text of one A") && !one.contains("Text of one B"));
+        assert_eq!(child_names(&d, RICH, "One"), ["One A", "One B"]);
+        let a = own_text(&d, RICH, "One A");
+        assert!(
+            a.contains("#### Folded") && a.contains("Folded text."),
+            "{a:?}"
+        );
+        let two = own_text(&d, RICH, "Two");
+        assert_eq!(two.trim(), "# Two");
+        assert_eq!(child_names(&d, RICH, "Two"), ["Two A"]);
+        let setext = own_text(&d, RICH, "Setext");
+        assert!(setext.starts_with("Setext\n======") && setext.contains("Under setext."));
+        assert!(!setext.contains("Under sub."));
+        assert_eq!(child_names(&d, RICH, "Setext"), ["Sub setext"]);
+    }
+
+    #[test]
+    fn the_document_owns_its_preamble_and_never_front_matter() {
+        let d = extract(Language::Markdown, RICH, "rich").unwrap();
+        let doc = own_text(&d, RICH, "rich");
+        assert!(doc.contains("Preamble with `code`."), "{doc:?}");
+        assert!(
+            !doc.contains("secret-ish") && !doc.contains("# One"),
+            "{doc:?}"
+        );
+        for o in &d.owns {
+            for &(s, e) in &o.ranges {
+                assert!(
+                    !RICH[s..e].contains("secret-ish"),
+                    "front matter in tag {}",
+                    o.tag
+                );
+            }
+        }
+    }
+
+    fn assert_tiles(source: &str) {
+        let d = extract(Language::Markdown, source, "rich").unwrap();
+        let mut seen = vec![0u8; source.len()];
+        for o in &d.owns {
+            for &(s, e) in &o.ranges {
+                assert!(source.is_char_boundary(s) && source.is_char_boundary(e));
+                for c in &mut seen[s..e] {
+                    *c += 1;
+                }
+            }
+        }
+        let front_end = source.find("Preamble").unwrap();
+        for (i, b) in source.bytes().enumerate() {
+            if b.is_ascii_whitespace() {
+                assert!(seen[i] <= 1, "byte {i} owned twice");
+            } else if i < front_end {
+                assert_eq!(seen[i], 0, "front matter byte {i} is owned");
+            } else {
+                assert_eq!(
+                    seen[i], 1,
+                    "byte {i} ({:?}) owned {} times",
+                    b as char, seen[i]
+                );
+            }
+        }
+        assert_eq!(d.owns.len(), d.tags.len(), "every tag has its own ranges");
+    }
+
+    #[test]
+    fn own_ranges_tile_the_file_once_with_lf_and_with_crlf() {
+        assert_tiles(RICH);
+        assert_tiles(&RICH.replace('\n', "\r\n"));
+    }
+
+    #[test]
+    fn html_and_text_tags_own_their_whole_span() {
+        let src = "<html><body><h1>Top</h1><p>a</p><h2 id=\"x\">Sub</h2><p>b</p></body></html>\n";
+        let d = extract(Language::Html, src, "page").unwrap();
+        assert_eq!(own_text(&d, src, "Top"), "<h1>Top</h1>");
+        assert_eq!(own_text(&d, src, "x"), "<h2 id=\"x\">Sub</h2>");
+        let t = extract(Language::Text, "line one\nline two\n", "notes").unwrap();
+        assert_eq!(
+            own_text(&t, "line one\nline two\n", "notes"),
+            "line one\nline two\n"
+        );
     }
 }

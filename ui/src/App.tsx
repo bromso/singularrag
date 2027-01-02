@@ -365,6 +365,7 @@ export function App() {
         )}
       </main>
       <DetailPanel row={focused} map={map} entities={entities}
+        passage={{ load: api.passage, version: status?.index_version ?? "" }}
         onFocusEntity={(id, e) => focusEntity(id, true, e)} onFocusSection={focusSection}
         onPin={(p, s) => save((c) => togglePin(c, p, s))}
         onExclude={(p) => save((c) => toggleExclude(c, p))}

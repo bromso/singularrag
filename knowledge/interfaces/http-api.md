@@ -18,7 +18,7 @@ sources:
 ---
 `singularrag serve` refreshes the index for up to 2 seconds (files left over are counted in `stale_count`), listens on `127.0.0.1` and serves the UI and a JSON API under `/api`. It prints one line to stdout, `http://127.0.0.1:<port>/#token=<token>`, and opens it in a browser. `--port` picks the port (default: any free one) and `--no-open` skips the browser. Hazard: nothing indexes the files left over until a file changes or `POST /api/query` runs, so a large fresh workspace is served incomplete, and only `stale_count` says so.
 
-The routes read the index through a read-only connection. Two of them change something: `PUT /api/map` edits `map.toml`, and `POST /api/query` records a retrieval. While the server runs, a file watcher refreshes the index and the engine works the extraction queue.
+The routes read the index through a read-only connection; `GET /api/passage` also reads one indexed file from disk. Two of them change something: `PUT /api/map` edits `map.toml`, and `POST /api/query` records a retrieval. While the server runs, a file watcher refreshes the index and the engine works the extraction queue.
 
 ## Contract
 
@@ -38,6 +38,7 @@ Errors are `{"error": …}`, sometimes with `field`: 404 for an unknown `/api` p
 | `GET /api/skipped` | | `[{path, reason}]`: skipped files, then sections whose extraction failed for good, as `path::name` |
 | `GET /api/graph` | | `{index_version, nodes [{path, symbols, lang}], edges [{src, dst, weight, names}]}`; `src` and `dst` index into `nodes` and `names` is how many distinct names the edge carries; excluded files are absent |
 | `GET /api/blast` | `path`, `symbol`, both required (400) | `{root {path, symbol}, files [{path, depth, via}], truncated}`; depth 3 and 200 files at most, `truncated` being `null`, `depth` or `files`; 404 for an unknown symbol |
+| `GET /api/passage` | `path`, `name`, `line` (the symbol's first line), all required (400) | the symbol's text as on disk: `{path, name, kind, parts, tokens, truncated, total_lines}`, a part being `{type: "text", line_start, line_end, text}` or `{type: "gap", name, line}` for a subsection's place; or `{unavailable}` with `changed`, `not_indexed` or `withheld`, still 200; see [passage](../components/passage.md) |
 
 ### Retrieval routes
 

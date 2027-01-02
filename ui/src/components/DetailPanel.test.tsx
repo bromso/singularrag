@@ -119,3 +119,43 @@ test("a table still lists columns and shows no inferred badge", () => {
   expect(screen.getByRole("list", { name: "Columns" })).toBeTruthy();
   expect(container.querySelector("[data-badge]")).toBeNull();
 });
+
+const guide: FileRow = {
+  path: "docs/guide.md", lang: "markdown", served: 0, cut: 0, expandedByDefault: false,
+  symbols: [
+    { key: "docs/guide.md::Notes@3", status: "untouched", item: null, moved: false, symbol: { id: 31, name: "Notes", kind: "section", line_start: 3, line_end: 5, signature: "## Notes" } as TreeSymbol },
+    { key: "docs/guide.md::Onboarding", status: "untouched", item: null, moved: false, symbol: { id: 32, name: "Onboarding", kind: "section", line_start: 7, line_end: 20, signature: "# Onboarding" } as TreeSymbol },
+    { key: "docs/guide.md::Notes@12", status: "untouched", item: null, moved: false, symbol: { id: 33, name: "Notes", kind: "section", line_start: 12, line_end: 20, signature: "## Notes" } as TreeSymbol },
+  ],
+};
+
+function renderWithText(row: Parameters<typeof DetailPanel>[0]["row"]) {
+  const onFocusSection = mock(() => {});
+  const load = mock(async () => ({
+    path: "docs/guide.md", name: "Onboarding", kind: "section", tokens: 3, truncated: false, total_lines: 1,
+    parts: [{ type: "text" as const, line_start: 7, line_end: 7, text: "# Onboarding" }, { type: "gap" as const, name: "Notes", line: 12 }],
+  }));
+  const r = render(
+    <DetailPanel row={row} map={map} entities={null} onFocusEntity={noop} onFocusSection={onFocusSection}
+      onPin={noop} onExclude={noop} onNote={noop} onRemoveAgentNote={noop} blast={null} blastLoading={false} onToggleBlast={noop}
+      expandedPath={null} onToggleExpand={noop} onAddBoundary={noop} onRemoveBoundary={noop}
+      passage={{ load, version: "v1" }} />,
+  );
+  return { ...r, onFocusSection, load };
+}
+
+test("a selected symbol shows its text, and a subsection's place goes to that very heading", async () => {
+  const { container, onFocusSection, load } = renderWithText({ kind: "symbol", path: guide.path, file: guide, symbol: guide.symbols[1] } as never);
+  expect(await screen.findByRole("region", { name: "Text" })).toBeTruthy();
+  expect(load).toHaveBeenCalledWith("docs/guide.md", "Onboarding", 7);
+  await userEvent.click(screen.getByRole("button", { name: "Subsection: Notes, line 12" }));
+  // Two headings are named Notes: the one on line 12 is meant, by id.
+  expect(onFocusSection).toHaveBeenCalledWith("docs/guide.md", "Notes", 33);
+  expect((await axe.run(container)).violations).toEqual([]);
+});
+
+test("a selected file shows no text region", () => {
+  const { load } = renderWithText({ kind: "file", path: guide.path, file: guide } as never);
+  expect(screen.queryByRole("heading", { name: "Text" })).toBeNull();
+  expect(load).not.toHaveBeenCalled();
+});

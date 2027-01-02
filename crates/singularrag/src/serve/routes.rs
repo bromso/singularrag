@@ -356,6 +356,97 @@ pub async fn blast(
     }
 }
 
+#[derive(Deserialize)]
+pub struct PassageQuery {
+    pub path: Option<String>,
+    pub name: Option<String>,
+    pub line: Option<u32>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PassagePartDto {
+    Text {
+        line_start: u32,
+        line_end: u32,
+        text: String,
+    },
+    Gap {
+        name: String,
+        line: u32,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum PassageDto {
+    Text {
+        path: String,
+        name: String,
+        kind: String,
+        parts: Vec<PassagePartDto>,
+        tokens: usize,
+        truncated: bool,
+        total_lines: u32,
+    },
+    Unavailable {
+        unavailable: &'static str,
+    },
+}
+
+/// The text of one symbol, exactly as on disk, or why it is not shown. Addressed by
+/// path, name and first line: symbol ids are reused. Reads the index as it stands and
+/// records nothing.
+pub async fn passage(
+    State(s): State<AppState>,
+    Query(q): Query<PassageQuery>,
+) -> Result<Json<PassageDto>, ApiError> {
+    use singularrag_core::passage::{self, Part, Unavailable};
+    let (Some(path), Some(name), Some(line)) = (q.path, q.name, q.line) else {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            serde_json::json!({ "error": "path, name and line are required" }),
+        ));
+    };
+    // Only the lookup holds the store; the file is read and parsed after it is released.
+    let found = match locked(&s, |store| passage::locate(store, &path, &name, line))? {
+        Ok(loc) => passage::render(&s.ws, &loc)?,
+        Err(u) => Err(u),
+    };
+    Ok(Json(match found {
+        Ok(p) => PassageDto::Text {
+            path: p.path,
+            name: p.name,
+            kind: p.kind,
+            parts: p
+                .parts
+                .into_iter()
+                .map(|part| match part {
+                    Part::Text(t) => PassagePartDto::Text {
+                        line_start: t.line_start,
+                        line_end: t.line_end,
+                        text: t.text,
+                    },
+                    Part::Gap(g) => PassagePartDto::Gap {
+                        name: g.name,
+                        line: g.line,
+                    },
+                })
+                .collect(),
+            tokens: p.tokens,
+            truncated: p.truncated,
+            total_lines: p.total_lines,
+        },
+        Err(u) => PassageDto::Unavailable {
+            unavailable: match u {
+                Unavailable::Changed => "changed",
+                Unavailable::NotIndexed => "not_indexed",
+                Unavailable::Withheld => "withheld",
+            },
+        },
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     /// The prose fixture with its canned extraction loaded: four processes (Expense,
