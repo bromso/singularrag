@@ -962,14 +962,18 @@ mod tests {
         }
         std::fs::write(dir.path().join("docs/many.md"), many).unwrap();
         let f = singularrag_core::fake_ollama::FakeOllama::spawn(8);
-        // A two-second cadence and 15+ sections (5 per tick): the first tick waits one
-        // cadence, and only immediate re-ticks after it drain the rest within five seconds
-        // (waiting the cadence between every tick would take eight or more).
+        // A four-second cadence and 15+ sections (5 per tick). The first tick waits one
+        // cadence; after it, a tick that made progress must re-tick at once. Waiting the
+        // cadence before every tick would take at least `ticks * cadence`, so that is the
+        // bound: it scales with the work, where a fixed deadline failed on a slow runner.
+        let cadence = Duration::from_secs(4);
         let (handle, join, _died) = spawn(EngineConfig {
-            knowledge_idle: Some(Duration::from_secs(2)),
+            knowledge_idle: Some(cadence),
             ..models_config(dir.path(), f.url())
         });
-        let until = std::time::Instant::now() + Duration::from_secs(5);
+        let started = std::time::Instant::now();
+        // A ceiling only: the loop returns as soon as the queue is empty.
+        let until = started + Duration::from_secs(120);
         let mut drained = false;
         while std::time::Instant::now() < until {
             let r = handle.map(MapRequest::default()).await.unwrap();
@@ -979,9 +983,15 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        let elapsed = started.elapsed();
         let stats = handle.stats().await.unwrap();
-        assert!(drained, "the queue did not drain within 5 s: {stats:?}");
+        assert!(drained, "the queue did not drain within 120 s: {stats:?}");
         assert!(stats.knowledge_ticks >= 3, "{stats:?}");
+        let ticks = u32::try_from(stats.knowledge_ticks).unwrap();
+        assert!(
+            elapsed < cadence * ticks,
+            "{ticks} ticks took {elapsed:?}: they waited the cadence between them"
+        );
         handle.shutdown();
         join.join().unwrap();
     }
@@ -995,12 +1005,15 @@ mod tests {
             knowledge_idle: Some(Duration::from_millis(200)),
             ..models_config(dir.path(), f.url())
         });
-        let until = std::time::Instant::now() + Duration::from_secs(1);
-        while std::time::Instant::now() < until {
+        // Traffic never stops, so only a tick that keeps its cadence can run. The window
+        // is a ceiling: the loop ends at the first tick.
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        let mut stats = handle.stats().await.unwrap();
+        while stats.knowledge_ticks == 0 && std::time::Instant::now() < until {
             handle.map(MapRequest::default()).await.unwrap();
             tokio::time::sleep(Duration::from_millis(50)).await;
+            stats = handle.stats().await.unwrap();
         }
-        let stats = handle.stats().await.unwrap();
         assert!(stats.knowledge_ticks >= 1, "{stats:?}");
         handle.shutdown();
         join.join().unwrap();
